@@ -13,6 +13,7 @@ enum class AppTab(val route: String) {
 
 enum class UserRole(val apiValue: String, val displayName: String) {
     CUSTOMER("CUSTOMER", "Customer"),
+    STAFF("STAFF", "Staff"),
     SUPER_ADMIN("SUPER_ADMIN", "Super Admin"),
     PRODUCT_MANAGER("PRODUCT_MANAGER", "Product Manager"),
     ORDER_MANAGER("ORDER_MANAGER", "Order Manager"),
@@ -27,8 +28,11 @@ enum class UserRole(val apiValue: String, val displayName: String) {
         fun fromApi(raw: String?): UserRole {
             if (raw.isNullOrBlank()) return CUSTOMER
             val normalized = raw.trim().uppercase()
-            if (normalized == "ADMIN") return SUPER_ADMIN
-            return entries.firstOrNull { it.apiValue == normalized } ?: CUSTOMER
+            return when (normalized) {
+                "ADMIN", "SUPERUSER" -> SUPER_ADMIN
+                "STAFF" -> STAFF
+                else -> entries.firstOrNull { it.apiValue == normalized } ?: CUSTOMER
+            }
         }
     }
 }

@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Edit
@@ -318,68 +317,6 @@ fun MuscleHubScreen(
                             onClick = { if (uiState.memberProfile.isSignedIn) showEditDialog = true else onOpenAuth() },
                             modifier = Modifier.weight(1f)
                         )
-                    }
-                }
-            }
-        }
-
-        // Administrator-Only Entry Point (Strictly shown ONLY when backend verifies an Admin role)
-        if (uiState.memberProfile.isAdmin) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = DarkGraphite,
-                    border = BorderStroke(1.5.dp, ElectricLime),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_entry_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ElectricLimeContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AdminPanelSettings,
-                                    contentDescription = "Administrator Mode",
-                                    tint = ElectricLime
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = "MOBILE ADMIN PANEL",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black),
-                                    color = ElectricLime
-                                )
-                                Text(
-                                    text = "Verified Role: ${uiState.memberProfile.role.displayName}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = CoolGrey
-                                )
-                            }
-                        }
-                        Button(
-                            onClick = onOpenAdminDashboard,
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricLime),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("open_admin_dashboard_button")
-                        ) {
-                            Text("Open", color = InkBlack, fontWeight = FontWeight.Black)
-                        }
                     }
                 }
             }

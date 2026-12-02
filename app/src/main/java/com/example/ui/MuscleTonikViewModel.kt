@@ -23,17 +23,20 @@ import com.example.data.TrackedOrderStatus
 import com.example.data.TrainingGoal
 import com.example.data.HeroBannerOffer
 import com.example.data.UserRole
-import com.example.network.AddressDto
+import com.example.network.CheckoutSessionRequest
+import com.example.network.CheckoutVerifyRequest
 import com.example.network.CouponValidateRequest
 import com.example.network.ForgotPasswordRequest
 import com.example.network.LoginRequest
 import com.example.network.MuscleTonikNetwork
+import com.example.network.OrderFeedbackRequest
 import com.example.network.RefreshTokenRequest
 import com.example.network.RegisterRequest
 import com.example.network.RemoteBannerDto
 import com.example.network.RemoteOrderItemDto
 import com.example.network.RemoteOrderRequest
 import com.example.network.RemoteProductDto
+import com.example.network.ResetPasswordRequest
 import com.example.network.SealVerifyRequest
 import com.example.network.SendOtpRequest
 import com.example.network.UpdateProfileRequest
@@ -191,6 +194,8 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
     private val sessionStore = SessionStore(application)
     private val apiService = MuscleTonikNetwork.createApiService(
         tokenProvider = { sessionStore.getAccessToken() },
+        refreshTokenProvider = { sessionStore.getRefreshToken() },
+        onTokensRefreshed = { access, refresh -> sessionStore.updateTokens(access, refresh) },
         onUnauthorized = { handleExpiredToken() }
     )
 
@@ -308,8 +313,8 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                         apiService.refreshToken(RefreshTokenRequest(refreshToken = refresh))
                     }
                     val body = resp.body()
-                    if (resp.isSuccessful && body != null) {
-                        sessionStore.updateTokens(body.accessToken, body.refreshToken)
+                    if (resp.isSuccessful && body != null && body.resolvedAccessToken.isNotBlank()) {
+                        sessionStore.updateTokens(body.resolvedAccessToken, body.resolvedRefreshToken)
                         syncProfileRoleFromServer()
                         return@launch
                     }
@@ -395,29 +400,34 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                     isRefreshing = isManualRefresh
                 )
             }
-            // Fetch live announcements & dynamic hero banners from GET /promotions and GET /offers
+            // Check backend healthz and fetch live banners & lookups
             try {
-                val promoResp = withContext(Dispatchers.IO) { apiService.getPromotions() }
-                val promoBody = promoResp.body()
-                val remoteAnnouncements = promoBody?.announcements?.filter { it.isNotBlank() }
-                if (promoResp.isSuccessful && !remoteAnnouncements.isNullOrEmpty()) {
-                    localInputs.update { it.copy(announcements = remoteAnnouncements) }
-                }
-                val remoteBanners = promoBody?.banners?.filter { it.active }
-                if (promoResp.isSuccessful && !remoteBanners.isNullOrEmpty()) {
-                    localInputs.update { it.copy(heroBanners = remoteBanners.mapIndexed(::mapRemoteBanner)) }
-                } else {
-                    val offersResp = withContext(Dispatchers.IO) { apiService.getOffers() }
-                    val offerBanners = offersResp.body()?.filter { it.active }
-                    if (offersResp.isSuccessful && !offerBanners.isNullOrEmpty()) {
-                        localInputs.update { it.copy(heroBanners = offerBanners.mapIndexed(::mapRemoteBanner)) }
-                    }
-                }
+                withContext(Dispatchers.IO) { apiService.healthCheck() }
             } catch (_: Exception) {
-                // Keep default Muscle Tonik announcement strip & hero offers
+                // Continue gracefully to catalog sync
             }
 
-            // Fetch live product catalog from GET /products
+            try {
+                val lookupsResp = withContext(Dispatchers.IO) { apiService.getLookups() }
+                val remoteAnnouncements = lookupsResp.body()?.announcements?.filter { it.isNotBlank() }
+                if (lookupsResp.isSuccessful && !remoteAnnouncements.isNullOrEmpty()) {
+                    localInputs.update { it.copy(announcements = remoteAnnouncements) }
+                }
+            } catch (_: Exception) {
+                // Keep default Muscle Tonik announcement strip
+            }
+
+            try {
+                val bannersResp = withContext(Dispatchers.IO) { apiService.getBanners() }
+                val remoteBanners = bannersResp.body()?.filter { it.active }
+                if (bannersResp.isSuccessful && !remoteBanners.isNullOrEmpty()) {
+                    localInputs.update { it.copy(heroBanners = remoteBanners.mapIndexed(::mapRemoteBanner)) }
+                }
+            } catch (_: Exception) {
+                // Keep default hero offers
+            }
+
+            // Fetch live product catalog from GET catalog/products
             var catalogSynced = false
             try {
                 val resp = withContext(Dispatchers.IO) { apiService.getProducts() }
@@ -485,7 +495,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
         return HeroBannerOffer(
-            id = dto.id,
+            id = dto.resolvedId,
             eyebrow = dto.eyebrow.ifBlank { fallback.eyebrow },
             headline = dto.headline,
             priceHighlight = dto.priceHighlight,
@@ -506,7 +516,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 it.label.equals(dto.category, ignoreCase = true)
         } ?: fallback.category
         return fallback.copy(
-            id = dto.id,
+            id = dto.resolvedId.ifBlank { fallback.id },
             name = dto.name,
             brand = dto.brand,
             category = cat,
@@ -665,6 +675,30 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
 
     fun openProductDetail(productId: String) {
         localInputs.update { it.copy(selectedProductId = productId) }
+        viewModelScope.launch {
+            try {
+                val detailResp = withContext(Dispatchers.IO) { apiService.getProductById(productId) }
+                val reviewsResp = withContext(Dispatchers.IO) { apiService.getProductReviews(productId) }
+                val dto = detailResp.body()
+                if (detailResp.isSuccessful && dto != null) {
+                    val reviews = reviewsResp.body().orEmpty()
+                    val avgRating = if (reviews.isNotEmpty()) {
+                        reviews.map { it.rating }.average()
+                    } else dto.rating
+                    val reviewCount = if (reviews.isNotEmpty()) reviews.size else dto.reviewCount
+                    localInputs.update { state ->
+                        val updated = mapRemoteProduct(dto, 0).copy(
+                            rating = avgRating,
+                            reviewCount = reviewCount
+                        )
+                        val nextList = state.liveProducts.map { if (it.id == productId) updated else it }
+                        state.copy(liveProducts = nextList)
+                    }
+                }
+            } catch (_: Exception) {
+                // Keep cached product details when offline
+            }
+        }
     }
 
     fun closeProductDetail() {
@@ -708,19 +742,20 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 if (response.isSuccessful && response.body() != null) {
                     val body = response.body()!!
+                    val u = body.user
                     sessionStore.saveAuthenticatedSession(
-                        accessToken = body.accessToken,
-                        refreshToken = body.refreshToken,
-                        isVpsVerified = true,
-                        role = UserRole.fromApi(body.user.role),
-                        permissions = body.user.permissions.toSet(),
-                        email = body.user.email.ifBlank { cleanId },
-                        fullName = body.user.fullName.ifBlank { "Muscle Tonik Member" },
-                        phone = body.user.phone,
-                        memberId = body.user.memberId,
-                        passToken = body.user.passToken,
-                        tier = body.user.tier,
-                        rewardPoints = body.user.rewardPoints
+                        accessToken = body.resolvedAccessToken,
+                        refreshToken = body.resolvedRefreshToken,
+                        isVpsVerified = body.resolvedAccessToken.isNotBlank(),
+                        role = UserRole.fromApi(u?.role),
+                        permissions = u?.permissions?.toSet() ?: emptySet(),
+                        email = u?.email?.ifBlank { cleanId } ?: cleanId,
+                        fullName = u?.resolvedName?.ifBlank { "Muscle Tonik Member" } ?: "Muscle Tonik Member",
+                        phone = u?.phone.orEmpty(),
+                        memberId = u?.memberId.orEmpty(),
+                        passToken = u?.passToken,
+                        tier = u?.tier ?: "Member",
+                        rewardPoints = u?.rewardPoints ?: 0
                     )
                     localInputs.update {
                         it.copy(
@@ -734,13 +769,13 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                     val code = response.code()
                     val msg = when (code) {
                         401, 403 -> "Incorrect email/phone or password on muscletonik.com."
-                        404 -> "Backend endpoint /api/v1/auth/login is not mounted yet on muscletonik.com."
+                        404 -> "Backend endpoint /api/auth/login is unavailable on muscletonik.com."
                         else -> "Server responded with HTTP $code."
                     }
                     setAuthError(msg)
                 }
             } catch (_: Exception) {
-                setAuthError("Unable to reach https://muscletonik.com/api/v1/auth/login. Check your connection or VPS API deployment.")
+                setAuthError("Unable to reach https://muscletonik.com/api/auth/login. Check your connection.")
             }
         }
     }
@@ -782,19 +817,20 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 if (response.isSuccessful && response.body() != null) {
                     val body = response.body()!!
+                    val u = body.user
                     sessionStore.saveAuthenticatedSession(
-                        accessToken = body.accessToken,
-                        refreshToken = body.refreshToken,
-                        isVpsVerified = true,
-                        role = UserRole.fromApi(body.user.role),
-                        permissions = body.user.permissions.toSet(),
-                        email = body.user.email.ifBlank { cleanEmail },
-                        fullName = body.user.fullName.ifBlank { cleanName },
-                        phone = body.user.phone.ifBlank { "+91 $cleanPhone" },
-                        memberId = body.user.memberId,
-                        passToken = body.user.passToken,
-                        tier = body.user.tier,
-                        rewardPoints = body.user.rewardPoints
+                        accessToken = body.resolvedAccessToken,
+                        refreshToken = body.resolvedRefreshToken,
+                        isVpsVerified = body.resolvedAccessToken.isNotBlank(),
+                        role = UserRole.fromApi(u?.role),
+                        permissions = u?.permissions?.toSet() ?: emptySet(),
+                        email = u?.email?.ifBlank { cleanEmail } ?: cleanEmail,
+                        fullName = u?.resolvedName?.ifBlank { cleanName } ?: cleanName,
+                        phone = u?.phone?.ifBlank { "+91 $cleanPhone" } ?: "+91 $cleanPhone",
+                        memberId = u?.memberId.orEmpty(),
+                        passToken = u?.passToken,
+                        tier = u?.tier ?: "Member",
+                        rewardPoints = u?.rewardPoints ?: 0
                     )
                     localInputs.update {
                         it.copy(
@@ -806,13 +842,13 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                     val code = response.code()
                     val msg = when (code) {
                         409 -> "An account with this email or mobile already exists on muscletonik.com."
-                        404 -> "Backend endpoint /api/v1/auth/register is not mounted yet on muscletonik.com."
+                        404 -> "Backend endpoint /api/auth/register is unavailable on muscletonik.com."
                         else -> "Registration failed (HTTP $code)."
                     }
                     setAuthError(msg)
                 }
             } catch (_: Exception) {
-                setAuthError("Unable to reach https://muscletonik.com/api/v1/auth/register.")
+                setAuthError("Unable to reach https://muscletonik.com/api/auth/register.")
             }
         }
     }
@@ -829,7 +865,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
             }
             try {
                 val response = withContext(Dispatchers.IO) {
-                    apiService.sendOtp(SendOtpRequest(phone = cleanPhone))
+                    apiService.requestOtp(SendOtpRequest(phone = cleanPhone))
                 }
                 if (response.isSuccessful) {
                     localInputs.update {
@@ -844,10 +880,10 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                         )
                     }
                 } else {
-                    setAuthError("OTP endpoint /api/v1/auth/otp/send returned HTTP ${response.code()}.")
+                    setAuthError("OTP endpoint /api/auth/otp/request returned HTTP ${response.code()}.")
                 }
             } catch (_: Exception) {
-                setAuthError("Unable to reach https://muscletonik.com/api/v1/auth/otp/send.")
+                setAuthError("Unable to reach https://muscletonik.com/api/auth/otp/request.")
             }
         }
     }
@@ -868,19 +904,20 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 if (response.isSuccessful && response.body() != null) {
                     val body = response.body()!!
+                    val u = body.user
                     sessionStore.saveAuthenticatedSession(
-                        accessToken = body.accessToken,
-                        refreshToken = body.refreshToken,
-                        isVpsVerified = true,
-                        role = UserRole.fromApi(body.user.role),
-                        permissions = body.user.permissions.toSet(),
-                        email = body.user.email,
-                        fullName = body.user.fullName.ifBlank { "Muscle Tonik Member" },
-                        phone = body.user.phone.ifBlank { "+91 $phone" },
-                        memberId = body.user.memberId,
-                        passToken = body.user.passToken,
-                        tier = body.user.tier,
-                        rewardPoints = body.user.rewardPoints
+                        accessToken = body.resolvedAccessToken,
+                        refreshToken = body.resolvedRefreshToken,
+                        isVpsVerified = body.resolvedAccessToken.isNotBlank(),
+                        role = UserRole.fromApi(u?.role),
+                        permissions = u?.permissions?.toSet() ?: emptySet(),
+                        email = u?.email.orEmpty(),
+                        fullName = u?.resolvedName?.ifBlank { "Muscle Tonik Member" } ?: "Muscle Tonik Member",
+                        phone = u?.phone?.ifBlank { "+91 $phone" } ?: "+91 $phone",
+                        memberId = u?.memberId.orEmpty(),
+                        passToken = u?.passToken,
+                        tier = u?.tier ?: "Member",
+                        rewardPoints = u?.rewardPoints ?: 0
                     )
                     localInputs.update {
                         it.copy(
@@ -893,7 +930,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                     setAuthError("Invalid or expired OTP (HTTP ${response.code()}).")
                 }
             } catch (_: Exception) {
-                setAuthError("Unable to reach /api/v1/auth/otp/verify on muscletonik.com.")
+                setAuthError("Unable to reach /api/auth/otp/verify on muscletonik.com.")
             }
         }
     }
@@ -924,10 +961,42 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                         )
                     }
                 } else {
-                    setAuthError("Password reset endpoint /api/v1/auth/forgot-password returned HTTP ${resp.code()}.")
+                    setAuthError("Password reset endpoint /api/auth/forgot-password returned HTTP ${resp.code()}.")
                 }
             } catch (_: Exception) {
-                setAuthError("Unable to reach https://muscletonik.com/api/v1/auth/forgot-password.")
+                setAuthError("Unable to reach https://muscletonik.com/api/auth/forgot-password.")
+            }
+        }
+    }
+
+    fun confirmPasswordReset(token: String, newPassword: String) {
+        if (token.isBlank() || newPassword.length < 8) {
+            setAuthError("Enter the reset token and a new 8+ character password.")
+            return
+        }
+        viewModelScope.launch {
+            localInputs.update {
+                it.copy(authUi = it.authUi.copy(isLoading = true, errorMessage = null, statusNotice = null))
+            }
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    apiService.resetPassword(ResetPasswordRequest(token = token.trim(), newPassword = newPassword))
+                }
+                if (resp.isSuccessful) {
+                    localInputs.update {
+                        it.copy(
+                            authUi = it.authUi.copy(
+                                isLoading = false,
+                                statusNotice = resp.body()?.message?.ifBlank { "Password updated. You can now sign in." }
+                                    ?: "Password updated. You can now sign in."
+                            )
+                        )
+                    }
+                } else {
+                    setAuthError("Password reset failed (HTTP ${resp.code()}).")
+                }
+            } catch (_: Exception) {
+                setAuthError("Unable to reach https://muscletonik.com/api/auth/reset-password.")
             }
         }
     }
@@ -1288,23 +1357,46 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
             )
 
             try {
-                val resp = withContext(Dispatchers.IO) {
-                    apiService.createOrder(
-                        idempotencyKey = idempotencyKey,
-                        request = RemoteOrderRequest(
-                            idempotencyKey = idempotencyKey,
-                            customerName = cleanName,
-                            customerPhone = cleanPhone,
-                            customerEmail = cleanEmail,
-                            items = orderItems,
-                            paymentMethod = snapshot.selectedPaymentMethod,
-                            deliveryAddress = cleanAddress,
-                            city = cleanCity,
-                            state = cleanState.ifBlank { "Punjab" },
-                            pincode = pinCheck.pincode,
-                            promoCode = if (snapshot.couponState.isServerVerified) snapshot.couponState.code else null
+                val isCod = snapshot.selectedPaymentMethod == "Cash on Delivery"
+                val promoCode = if (snapshot.couponState.isServerVerified) snapshot.couponState.code else null
+
+                val sessionResp = try {
+                    withContext(Dispatchers.IO) {
+                        apiService.createCheckoutSession(
+                            CheckoutSessionRequest(
+                                items = orderItems,
+                                pincode = pinCheck.pincode,
+                                paymentMethod = snapshot.selectedPaymentMethod,
+                                promoCode = promoCode
+                            )
                         )
-                    )
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+                val sessionId = sessionResp?.body()?.sessionId?.takeIf { it.isNotBlank() }
+
+                val orderRequest = RemoteOrderRequest(
+                    idempotencyKey = idempotencyKey,
+                    sessionId = sessionId,
+                    customerName = cleanName,
+                    customerPhone = cleanPhone,
+                    customerEmail = cleanEmail,
+                    items = orderItems,
+                    paymentMethod = snapshot.selectedPaymentMethod,
+                    deliveryAddress = cleanAddress,
+                    city = cleanCity,
+                    state = cleanState.ifBlank { "Punjab" },
+                    pincode = pinCheck.pincode,
+                    promoCode = promoCode
+                )
+
+                val resp = withContext(Dispatchers.IO) {
+                    if (isCod) {
+                        apiService.createCodOrder(idempotencyKey = idempotencyKey, request = orderRequest)
+                    } else {
+                        apiService.createOrder(idempotencyKey = idempotencyKey, request = orderRequest)
+                    }
                 }
                 val body = resp.body()
                 if (resp.isSuccessful && body != null) {
@@ -1334,7 +1426,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                                 courierName = body.courierName,
                                 trackingNumber = body.trackingNumber,
                                 updatedAtLabel = body.updatedAt,
-                                sourceLabel = "Confirmed by muscletonik.com VPS"
+                                sourceLabel = "Confirmed by muscletonik.com"
                             ),
                             snackbarMessage = "Order ${body.orderNumber} confirmed by muscletonik.com!"
                         )
@@ -1343,11 +1435,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                     localInputs.update {
                         it.copy(
                             isPlacingOrder = false,
-                            snackbarMessage = if (resp.code() == 404) {
-                                "Order submission route /api/v1/orders is not mounted on muscletonik.com yet. Your cart has been preserved."
-                            } else {
-                                "Could not place order (HTTP ${resp.code()}). Please verify details and retry."
-                            }
+                            snackbarMessage = "Could not place order (HTTP ${resp.code()}). Please verify details and retry."
                         )
                     }
                 }
@@ -1355,7 +1443,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 localInputs.update {
                     it.copy(
                         isPlacingOrder = false,
-                        snackbarMessage = "Could not reach https://muscletonik.com/api/v1/orders. Your cart is safely saved — retry when backend API is live."
+                        snackbarMessage = "Could not reach https://muscletonik.com/api/checkout. Your cart is safely saved — retry shortly."
                     )
                 }
             }
@@ -1426,25 +1514,18 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 try {
                     val profileResp = withContext(Dispatchers.IO) {
                         apiService.updateProfile(
-                            UpdateProfileRequest(fullName = cleanName, email = cleanEmail, phone = cleanPhone)
+                            UpdateProfileRequest(
+                                fullName = cleanName,
+                                email = cleanEmail,
+                                phone = cleanPhone,
+                                addressLine = cleanAddr,
+                                city = cleanCity,
+                                state = cleanState,
+                                pincode = cleanPin
+                            )
                         )
                     }
-                    val addrResp = if (cleanAddr.isNotBlank()) {
-                        withContext(Dispatchers.IO) {
-                            apiService.addAddress(
-                                AddressDto(
-                                    fullName = cleanName,
-                                    phone = cleanPhone,
-                                    addressLine = cleanAddr,
-                                    city = cleanCity,
-                                    state = cleanState,
-                                    pincode = cleanPin,
-                                    isDefault = true
-                                )
-                            )
-                        }
-                    } else null
-                    remoteSynced = profileResp.isSuccessful || addrResp?.isSuccessful == true
+                    remoteSynced = profileResp.isSuccessful
                 } catch (_: Exception) {
                     remoteSynced = false
                 }
@@ -1453,6 +1534,72 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 if (remoteSynced) "Profile & address synced with muscletonik.com"
                 else "Saved address & member details updated"
             )
+        }
+    }
+
+    fun verifyCheckoutPayment(
+        orderNumber: String,
+        gatewayOrderId: String,
+        gatewayPaymentId: String,
+        gatewaySignature: String
+    ) {
+        viewModelScope.launch {
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    apiService.verifyCheckoutPayment(
+                        CheckoutVerifyRequest(
+                            orderNumber = orderNumber,
+                            gatewayOrderId = gatewayOrderId,
+                            gatewayPaymentId = gatewayPaymentId,
+                            gatewaySignature = gatewaySignature
+                        )
+                    )
+                }
+                val body = resp.body()
+                if (resp.isSuccessful && body != null) {
+                    localInputs.update {
+                        it.copy(
+                            trackedOrder = TrackedOrderStatus(
+                                orderNumber = body.orderNumber,
+                                statusLabel = body.status,
+                                currentStep = body.stepIndex.coerceIn(0, 3),
+                                estimatedDelivery = body.estimatedDelivery,
+                                detailNote = body.courierNote,
+                                courierName = body.courierName,
+                                trackingNumber = body.trackingNumber,
+                                updatedAtLabel = body.updatedAt,
+                                sourceLabel = "Payment verified by muscletonik.com"
+                            ),
+                            snackbarMessage = "Payment verified for order ${body.orderNumber}"
+                        )
+                    }
+                } else {
+                    showMessage("Payment verification pending server confirmation (HTTP ${resp.code()}).")
+                }
+            } catch (_: Exception) {
+                showMessage("Unable to verify payment with muscletonik.com.")
+            }
+        }
+    }
+
+    fun submitOrderFeedback(orderNumber: String, rating: Int, comment: String) {
+        if (orderNumber.isBlank() || rating !in 1..5) return
+        viewModelScope.launch {
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    apiService.submitOrderFeedback(
+                        orderNumber = orderNumber,
+                        request = OrderFeedbackRequest(rating = rating, comment = comment.trim())
+                    )
+                }
+                if (resp.isSuccessful) {
+                    showMessage("Thank you! Feedback submitted for $orderNumber.")
+                } else {
+                    showMessage("Could not submit feedback (HTTP ${resp.code()}).")
+                }
+            } catch (_: Exception) {
+                showMessage("Unable to reach orders feedback API.")
+            }
         }
     }
 

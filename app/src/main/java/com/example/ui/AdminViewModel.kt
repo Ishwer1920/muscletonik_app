@@ -6,22 +6,18 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.SessionStore
 import com.example.data.UserRole
-import com.example.network.AdminAuditLogDto
+import com.example.network.AdminAlertDto
 import com.example.network.AdminBannerUpsertRequest
-import com.example.network.AdminBatchCodeDto
-import com.example.network.AdminBatchCreateRequest
 import com.example.network.AdminBroadcastRequest
-import com.example.network.AdminCategoryDto
-import com.example.network.AdminCategoryUpsertRequest
 import com.example.network.AdminCouponDto
 import com.example.network.AdminCouponUpsertRequest
 import com.example.network.AdminCustomerDto
 import com.example.network.AdminDashboardResponse
 import com.example.network.AdminOrderDto
 import com.example.network.AdminOrderStatusUpdateRequest
+import com.example.network.AdminProductStatusRequest
 import com.example.network.AdminProductUpsertRequest
 import com.example.network.AdminStockAdjustRequest
-import com.example.network.AdminStoreSettingsDto
 import com.example.network.MuscleTonikNetwork
 import com.example.network.RemoteBannerDto
 import com.example.network.RemoteProductDto
@@ -40,8 +36,8 @@ enum class AdminSectionTab(val label: String) {
     OVERVIEW("Dashboard"),
     PRODUCTS("Products"),
     ORDERS("Orders"),
-    MARKETING("Banners & Cats"),
-    OPS("Coupons & Ops")
+    MARKETING("Banners"),
+    OPS("Coupons & Alerts")
 }
 
 data class AdminDashboardUiState(
@@ -56,13 +52,10 @@ data class AdminDashboardUiState(
     val dashboard: AdminDashboardResponse? = null,
     val products: List<RemoteProductDto> = emptyList(),
     val orders: List<AdminOrderDto> = emptyList(),
-    val categories: List<AdminCategoryDto> = emptyList(),
     val banners: List<RemoteBannerDto> = emptyList(),
     val customers: List<AdminCustomerDto> = emptyList(),
     val coupons: List<AdminCouponDto> = emptyList(),
-    val batches: List<AdminBatchCodeDto> = emptyList(),
-    val settings: AdminStoreSettingsDto? = null,
-    val auditLogs: List<AdminAuditLogDto> = emptyList(),
+    val alerts: List<AdminAlertDto> = emptyList(),
     val statusBanner: String? = null
 )
 
@@ -71,11 +64,13 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val sessionStore = SessionStore(application)
     private val adminApi = MuscleTonikNetwork.createAdminService(
         tokenProvider = { sessionStore.getAccessToken() },
+        refreshTokenProvider = { sessionStore.getRefreshToken() },
+        onTokensRefreshed = { access, refresh -> sessionStore.updateTokens(access, refresh) },
         onUnauthorized = {
             _uiState.update {
                 it.copy(
                     isServerAuthorized = false,
-                    authError = "Admin session expired. Sign in again with an authorized administrator account."
+                    authError = "Admin session expired. Sign in again with an authorized admin/staff account."
                 )
             }
         }
@@ -93,7 +88,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Always requires fresh server-side RBAC authorization before rendering administrative controls.
+     * Always requires fresh server-side RBAC authorization via GET admin/me before rendering admin controls.
      */
     fun verifyAndLoadAll() {
         viewModelScope.launch {
@@ -108,7 +103,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 val resp = withContext(Dispatchers.IO) { adminApi.verifyAdminSession() }
                 val body = resp.body()
                 if (resp.isSuccessful && body != null && body.authorized) {
-                    val role = UserRole.fromApi(body.role)
+                    val role = UserRole.fromApi(body.resolvedRole)
                     if (!role.isAdminRole) {
                         _uiState.update {
                             it.copy(
@@ -124,15 +119,14 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                             isVerifyingAuth = false,
                             isServerAuthorized = true,
                             verifiedRole = role,
-                            verifiedPermissions = body.permissions.toSet()
+                            verifiedPermissions = body.resolvedPermissions.toSet()
                         )
                     }
                     refreshAdminData()
                 } else {
                     val message = when (resp.code()) {
-                        401 -> "Authentication required. Sign in with your Muscle Tonik admin account."
+                        401 -> "Authentication required. Sign in with your Muscle Tonik admin/staff account."
                         403 -> "Access denied by server (HTTP 403). Your account lacks administrator permissions."
-                        404 -> "Admin endpoint /api/v1/admin/session/verify is not mounted on muscletonik.com yet. Deploy the VPS backend first."
                         else -> "Server authorization failed (HTTP ${resp.code()})."
                     }
                     _uiState.update {
@@ -148,7 +142,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isVerifyingAuth = false,
                         isServerAuthorized = false,
-                        authError = "Cannot reach https://muscletonik.com/api/v1/admin/session/verify. Live server authorization is required."
+                        authError = "Cannot reach https://muscletonik.com/api/admin/me. Live server authorization is required."
                     )
                 }
             }
@@ -159,32 +153,40 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             try {
-                val dashResp = withContext(Dispatchers.IO) { adminApi.getDashboard() }
+                val statsResp = withContext(Dispatchers.IO) { adminApi.getStats() }
+                val analyticsResp = withContext(Dispatchers.IO) { adminApi.getAnalytics() }
                 val prodResp = withContext(Dispatchers.IO) { adminApi.getAdminProducts() }
+                val invResp = withContext(Dispatchers.IO) { adminApi.getInventory() }
                 val ordResp = withContext(Dispatchers.IO) { adminApi.getAdminOrders() }
-                val catResp = withContext(Dispatchers.IO) { adminApi.getCategories() }
                 val banResp = withContext(Dispatchers.IO) { adminApi.getBanners() }
                 val custResp = withContext(Dispatchers.IO) { adminApi.getCustomers() }
                 val coupResp = withContext(Dispatchers.IO) { adminApi.getCoupons() }
-                val batchResp = withContext(Dispatchers.IO) { adminApi.getBatches() }
-                val auditResp = withContext(Dispatchers.IO) { adminApi.getAuditLogs() }
-                val settingsResp = if (_uiState.value.verifiedRole == UserRole.SUPER_ADMIN) {
-                    withContext(Dispatchers.IO) { adminApi.getSettings() }
+                val alertsResp = withContext(Dispatchers.IO) { adminApi.getAlerts() }
+
+                val stats = statsResp.body()
+                val analytics = analyticsResp.body()
+                val mergedDash = if (stats != null || analytics != null) {
+                    (stats ?: AdminDashboardResponse()).copy(
+                        salesChart = analytics?.salesChart?.takeIf { it.isNotEmpty() }
+                            ?: stats?.salesChart.orEmpty(),
+                        recentTransactions = analytics?.recentTransactions?.takeIf { it.isNotEmpty() }
+                            ?: stats?.recentTransactions.orEmpty()
+                    )
                 } else null
+
+                val productsList = prodResp.body()?.takeIf { it.isNotEmpty() }
+                    ?: invResp.body().orEmpty()
 
                 _uiState.update { state ->
                     state.copy(
                         isLoading = false,
-                        dashboard = dashResp.body() ?: state.dashboard,
-                        products = prodResp.body() ?: state.products,
+                        dashboard = mergedDash ?: state.dashboard,
+                        products = if (productsList.isNotEmpty()) productsList else state.products,
                         orders = ordResp.body() ?: state.orders,
-                        categories = catResp.body() ?: state.categories,
                         banners = banResp.body() ?: state.banners,
                         customers = custResp.body() ?: state.customers,
                         coupons = coupResp.body() ?: state.coupons,
-                        batches = batchResp.body() ?: state.batches,
-                        auditLogs = auditResp.body() ?: state.auditLogs,
-                        settings = settingsResp?.body() ?: state.settings
+                        alerts = alertsResp.body() ?: state.alerts
                     )
                 }
             } catch (_: Exception) {
@@ -211,19 +213,23 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true) }
             try {
+                var uploadedUrl: String? = request.imageUrl
+                var imageNotice = ""
+                if (selectedImageUri != null) {
+                    val resultUrl = uploadMultipartImage(selectedImageUri, isBanner = false)
+                    if (!resultUrl.isNullOrBlank()) {
+                        uploadedUrl = resultUrl
+                    } else {
+                        imageNotice = " (Image upload failed — verify JPEG/PNG/WebP under 5MB)"
+                    }
+                }
+                val finalRequest = request.copy(imageUrl = uploadedUrl)
                 val resp = withContext(Dispatchers.IO) {
-                    if (existingId.isNullOrBlank()) adminApi.createProduct(request)
-                    else adminApi.updateProduct(existingId, request)
+                    if (existingId.isNullOrBlank()) adminApi.createProduct(finalRequest)
+                    else adminApi.updateProduct(existingId, finalRequest)
                 }
                 val saved = resp.body()
                 if (resp.isSuccessful && saved != null) {
-                    var imageNotice = ""
-                    if (selectedImageUri != null) {
-                        val uploaded = uploadImageForProductInternal(saved.id, selectedImageUri)
-                        if (!uploaded) {
-                            imageNotice = " (Image upload failed — verify JPEG/PNG/WebP under 5MB)"
-                        }
-                    }
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
@@ -248,24 +254,25 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun uploadImageForProductInternal(productId: String, uri: Uri): Boolean {
+    private suspend fun uploadMultipartImage(uri: Uri, isBanner: Boolean): String? {
         return withContext(Dispatchers.IO) {
             try {
                 val resolver = getApplication<Application>().contentResolver
                 val mime = resolver.getType(uri) ?: "image/jpeg"
-                if (mime !in setOf("image/jpeg", "image/png", "image/webp")) return@withContext false
-                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext false
-                if (bytes.isEmpty() || bytes.size > 5 * 1024 * 1024) return@withContext false
+                if (mime !in setOf("image/jpeg", "image/png", "image/webp")) return@withContext null
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
+                if (bytes.isEmpty() || bytes.size > 5 * 1024 * 1024) return@withContext null
                 val ext = when (mime) {
                     "image/png" -> "png"
                     "image/webp" -> "webp"
                     else -> "jpg"
                 }
                 val body = bytes.toRequestBody(mime.toMediaTypeOrNull())
-                val part = MultipartBody.Part.createFormData("image", "product_${productId}.$ext", body)
-                adminApi.uploadProductImage(productId, part).isSuccessful
+                val part = MultipartBody.Part.createFormData("image", "upload_${System.currentTimeMillis()}.$ext", body)
+                val resp = if (isBanner) adminApi.uploadBannerImage(part) else adminApi.uploadProductImage(part)
+                if (resp.isSuccessful) resp.body()?.resolvedUrl else null
             } catch (_: Exception) {
-                false
+                null
             }
         }
     }
@@ -284,6 +291,23 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (_: Exception) {
                 _uiState.update { it.copy(isSubmitting = false, statusBanner = "Network error archiving product.") }
+            }
+        }
+    }
+
+    fun toggleProductStatus(productId: String, active: Boolean, onSynced: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    adminApi.updateProductStatus(productId, AdminProductStatusRequest(active = active))
+                }
+                if (resp.isSuccessful) {
+                    _uiState.update { it.copy(statusBanner = "Product status updated.") }
+                    refreshAdminData()
+                    onSynced()
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(statusBanner = "Network error updating product status.") }
             }
         }
     }
@@ -313,7 +337,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateOrderStatus(
-        orderNumber: String,
+        orderId: String,
         newStatus: String,
         courierName: String?,
         trackingNumber: String?,
@@ -324,7 +348,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val resp = withContext(Dispatchers.IO) {
                     adminApi.updateOrderStatus(
-                        orderNumber = orderNumber,
+                        orderId = orderId,
                         request = AdminOrderStatusUpdateRequest(
                             status = newStatus,
                             courierName = courierName?.takeIf { it.isNotBlank() },
@@ -336,7 +360,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
-                            statusBanner = "Order $orderNumber updated to $newStatus across web & Android."
+                            statusBanner = "Order $orderId updated to $newStatus across web & Android."
                         )
                     }
                     refreshAdminData()
@@ -352,35 +376,17 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun createCategory(name: String, sortOrder: Int, onSynced: () -> Unit) {
-        val clean = name.trim()
-        if (clean.length < 2) return
-        val slug = clean.uppercase().replace(Regex("[^A-Z0-9]+"), "_").trim('_')
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true) }
-            try {
-                val resp = withContext(Dispatchers.IO) {
-                    adminApi.createCategory(AdminCategoryUpsertRequest(name = clean, slug = slug, sortOrder = sortOrder))
-                }
-                if (resp.isSuccessful) {
-                    _uiState.update { it.copy(isSubmitting = false, statusBanner = "Category '$clean' saved.") }
-                    refreshAdminData()
-                    onSynced()
-                } else {
-                    _uiState.update { it.copy(isSubmitting = false, statusBanner = "Category save failed (HTTP ${resp.code()}).") }
-                }
-            } catch (_: Exception) {
-                _uiState.update { it.copy(isSubmitting = false, statusBanner = "Network error creating category.") }
-            }
-        }
-    }
-
-    fun createBanner(request: AdminBannerUpsertRequest, onSynced: () -> Unit) {
+    fun createBanner(request: AdminBannerUpsertRequest, selectedImageUri: Uri? = null, onSynced: () -> Unit) {
         if (request.headline.isBlank()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true) }
             try {
-                val resp = withContext(Dispatchers.IO) { adminApi.createBanner(request) }
+                val uploadedUrl = if (selectedImageUri != null) {
+                    uploadMultipartImage(selectedImageUri, isBanner = true)
+                } else request.imageUrl
+                val resp = withContext(Dispatchers.IO) {
+                    adminApi.createBanner(request.copy(imageUrl = uploadedUrl))
+                }
                 if (resp.isSuccessful) {
                     _uiState.update {
                         it.copy(
@@ -417,83 +423,22 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleCoupon(id: String) {
-        viewModelScope.launch {
-            try {
-                val resp = withContext(Dispatchers.IO) { adminApi.toggleCoupon(id) }
-                if (resp.isSuccessful) {
-                    _uiState.update { it.copy(statusBanner = "Coupon status updated.") }
-                    refreshAdminData()
-                }
-            } catch (_: Exception) {
-                _uiState.update { it.copy(statusBanner = "Network error toggling coupon.") }
-            }
-        }
-    }
-
-    fun createBatchCode(batchCode: String, productName: String, importerName: String) {
-        if (batchCode.isBlank() || productName.isBlank()) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true) }
-            try {
-                val resp = withContext(Dispatchers.IO) {
-                    adminApi.createBatch(
-                        AdminBatchCreateRequest(
-                            batchCode = batchCode.trim().uppercase(),
-                            productName = productName.trim(),
-                            importerName = importerName.trim()
-                        )
-                    )
-                }
-                if (resp.isSuccessful) {
-                    _uiState.update { it.copy(isSubmitting = false, statusBanner = "Batch code registered for authenticity verification.") }
-                    refreshAdminData()
-                } else {
-                    _uiState.update { it.copy(isSubmitting = false, statusBanner = "Batch registration failed (HTTP ${resp.code()}).") }
-                }
-            } catch (_: Exception) {
-                _uiState.update { it.copy(isSubmitting = false, statusBanner = "Network error registering batch code.") }
-            }
-        }
-    }
-
     fun broadcastNotification(title: String, body: String, category: String) {
         if (title.isBlank() || body.isBlank()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true) }
             try {
                 val resp = withContext(Dispatchers.IO) {
-                    adminApi.broadcastNotification(AdminBroadcastRequest(title = title.trim(), body = body.trim(), category = category))
+                    adminApi.broadcastAlert(AdminBroadcastRequest(title = title.trim(), body = body.trim(), category = category))
                 }
                 if (resp.isSuccessful) {
-                    _uiState.update { it.copy(isSubmitting = false, statusBanner = "Customer notification sent via central backend.") }
+                    _uiState.update { it.copy(isSubmitting = false, statusBanner = "Customer alert published via central backend.") }
+                    refreshAdminData()
                 } else {
-                    _uiState.update { it.copy(isSubmitting = false, statusBanner = "Notification rejected (HTTP ${resp.code()}).") }
+                    _uiState.update { it.copy(isSubmitting = false, statusBanner = "Alert rejected (HTTP ${resp.code()}).") }
                 }
             } catch (_: Exception) {
-                _uiState.update { it.copy(isSubmitting = false, statusBanner = "Network error broadcasting notification.") }
-            }
-        }
-    }
-
-    fun saveSettings(settings: AdminStoreSettingsDto) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true) }
-            try {
-                val resp = withContext(Dispatchers.IO) { adminApi.updateSettings(settings) }
-                if (resp.isSuccessful) {
-                    _uiState.update {
-                        it.copy(
-                            isSubmitting = false,
-                            settings = resp.body() ?: settings,
-                            statusBanner = "Store & COD configuration saved centrally."
-                        )
-                    }
-                } else {
-                    _uiState.update { it.copy(isSubmitting = false, statusBanner = "Settings update rejected (HTTP ${resp.code()}).") }
-                }
-            } catch (_: Exception) {
-                _uiState.update { it.copy(isSubmitting = false, statusBanner = "Network error updating store settings.") }
+                _uiState.update { it.copy(isSubmitting = false, statusBanner = "Network error broadcasting alert.") }
             }
         }
     }

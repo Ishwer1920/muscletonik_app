@@ -6,18 +6,19 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.runBlocking
+import okhttp3.Authenticator
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
-import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
-import retrofit2.http.PATCH
 import retrofit2.http.POST
-import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
@@ -38,7 +39,7 @@ data class RegisterRequest(
 
 @JsonClass(generateAdapter = true)
 data class RefreshTokenRequest(
-    @Json(name = "refresh_token") val refreshToken: String
+    @Json(name = "refreshToken") val refreshToken: String
 )
 
 @JsonClass(generateAdapter = true)
@@ -67,25 +68,19 @@ data class VerifyOtpRequest(
 data class UpdateProfileRequest(
     @Json(name = "full_name") val fullName: String,
     @Json(name = "email") val email: String,
-    @Json(name = "phone") val phone: String
-)
-
-@JsonClass(generateAdapter = true)
-data class AddressDto(
-    @Json(name = "id") val id: String? = null,
-    @Json(name = "full_name") val fullName: String = "",
-    @Json(name = "phone") val phone: String = "",
-    @Json(name = "address_line") val addressLine: String = "",
-    @Json(name = "city") val city: String = "",
-    @Json(name = "state") val state: String = "",
-    @Json(name = "pincode") val pincode: String = "",
-    @Json(name = "is_default") val isDefault: Boolean = true
+    @Json(name = "phone") val phone: String,
+    @Json(name = "address_line") val addressLine: String? = null,
+    @Json(name = "city") val city: String? = null,
+    @Json(name = "state") val state: String? = null,
+    @Json(name = "pincode") val pincode: String? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class RemoteUserDto(
     @Json(name = "id") val id: String? = null,
+    @Json(name = "_id") val mongoId: String? = null,
     @Json(name = "full_name") val fullName: String = "",
+    @Json(name = "name") val name: String = "",
     @Json(name = "email") val email: String = "",
     @Json(name = "phone") val phone: String = "",
     @Json(name = "role") val role: String = "CUSTOMER",
@@ -94,14 +89,21 @@ data class RemoteUserDto(
     @Json(name = "pass_token") val passToken: String? = null,
     @Json(name = "tier") val tier: String = "Member",
     @Json(name = "reward_points") val rewardPoints: Int = 0
-)
+) {
+    val resolvedName: String get() = fullName.ifBlank { name }
+}
 
 @JsonClass(generateAdapter = true)
 data class AuthResponse(
-    @Json(name = "access_token") val accessToken: String,
-    @Json(name = "refresh_token") val refreshToken: String? = null,
-    @Json(name = "user") val user: RemoteUserDto
-)
+    @Json(name = "accessToken") val accessToken: String = "",
+    @Json(name = "refreshToken") val refreshToken: String? = null,
+    @Json(name = "access_token") val accessTokenSnake: String? = null,
+    @Json(name = "refresh_token") val refreshTokenSnake: String? = null,
+    @Json(name = "user") val user: RemoteUserDto? = null
+) {
+    val resolvedAccessToken: String get() = accessToken.ifBlank { accessTokenSnake.orEmpty() }
+    val resolvedRefreshToken: String? get() = refreshToken?.takeIf { it.isNotBlank() } ?: refreshTokenSnake
+}
 
 @JsonClass(generateAdapter = true)
 data class BasicMessageResponse(
@@ -124,50 +126,6 @@ data class CouponValidateResponse(
 )
 
 @JsonClass(generateAdapter = true)
-data class RemoteCartItemRequest(
-    @Json(name = "product_id") val productId: String,
-    @Json(name = "variant") val variant: String,
-    @Json(name = "quantity") val quantity: Int
-)
-
-@JsonClass(generateAdapter = true)
-data class RemoteCartItemDto(
-    @Json(name = "id") val id: String,
-    @Json(name = "product_id") val productId: String,
-    @Json(name = "variant") val variant: String = "",
-    @Json(name = "quantity") val quantity: Int = 1,
-    @Json(name = "unit_price_inr") val unitPriceInr: Int = 0
-)
-
-@JsonClass(generateAdapter = true)
-data class RemoteCartResponse(
-    @Json(name = "items") val items: List<RemoteCartItemDto> = emptyList(),
-    @Json(name = "subtotal_inr") val subtotalInr: Int = 0,
-    @Json(name = "discount_inr") val discountInr: Int = 0,
-    @Json(name = "shipping_inr") val shippingInr: Int = 0,
-    @Json(name = "total_inr") val totalInr: Int = 0
-)
-
-@JsonClass(generateAdapter = true)
-data class CheckoutValidateRequest(
-    @Json(name = "pincode") val pincode: String,
-    @Json(name = "payment_method") val paymentMethod: String,
-    @Json(name = "promo_code") val promoCode: String? = null,
-    @Json(name = "items") val items: List<RemoteOrderItemDto>
-)
-
-@JsonClass(generateAdapter = true)
-data class CheckoutValidateResponse(
-    @Json(name = "valid") val valid: Boolean = false,
-    @Json(name = "cod_eligible") val codEligible: Boolean = false,
-    @Json(name = "shipping_inr") val shippingInr: Int = 0,
-    @Json(name = "discount_inr") val discountInr: Int = 0,
-    @Json(name = "grand_total_inr") val grandTotalInr: Int = 0,
-    @Json(name = "eta_label") val etaLabel: String = "",
-    @Json(name = "message") val message: String = ""
-)
-
-@JsonClass(generateAdapter = true)
 data class RemoteOrderItemDto(
     @Json(name = "product_id") val productId: String,
     @Json(name = "variant") val variant: String,
@@ -175,8 +133,34 @@ data class RemoteOrderItemDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class CheckoutSessionRequest(
+    @Json(name = "items") val items: List<RemoteOrderItemDto>,
+    @Json(name = "pincode") val pincode: String,
+    @Json(name = "payment_method") val paymentMethod: String,
+    @Json(name = "promo_code") val promoCode: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CheckoutSessionResponse(
+    @Json(name = "session_id") val sessionId: String = "",
+    @Json(name = "gateway_order_id") val gatewayOrderId: String? = null,
+    @Json(name = "amount_inr") val amountInr: Int = 0,
+    @Json(name = "cod_eligible") val codEligible: Boolean = true,
+    @Json(name = "message") val message: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class CheckoutVerifyRequest(
+    @Json(name = "order_number") val orderNumber: String,
+    @Json(name = "gateway_order_id") val gatewayOrderId: String = "",
+    @Json(name = "gateway_payment_id") val gatewayPaymentId: String = "",
+    @Json(name = "gateway_signature") val gatewaySignature: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class RemoteOrderRequest(
     @Json(name = "idempotency_key") val idempotencyKey: String,
+    @Json(name = "session_id") val sessionId: String? = null,
     @Json(name = "customer_name") val customerName: String,
     @Json(name = "customer_phone") val customerPhone: String,
     @Json(name = "customer_email") val customerEmail: String,
@@ -204,6 +188,12 @@ data class RemoteOrderTrackResponse(
     @Json(name = "tracking_number") val trackingNumber: String = "",
     @Json(name = "updated_at") val updatedAt: String = "",
     @Json(name = "courier_note") val courierNote: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class OrderFeedbackRequest(
+    @Json(name = "rating") val rating: Int,
+    @Json(name = "comment") val comment: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -241,9 +231,10 @@ data class RemoteNotificationDto(
 
 @JsonClass(generateAdapter = true)
 data class RemoteBannerDto(
-    @Json(name = "id") val id: String,
+    @Json(name = "id") val id: String = "",
+    @Json(name = "_id") val mongoId: String? = null,
     @Json(name = "eyebrow") val eyebrow: String = "",
-    @Json(name = "headline") val headline: String,
+    @Json(name = "headline") val headline: String = "",
     @Json(name = "price_highlight") val priceHighlight: String = "",
     @Json(name = "subtitle") val subtitle: String = "",
     @Json(name = "cta_label") val ctaLabel: String = "Shop Now",
@@ -252,25 +243,39 @@ data class RemoteBannerDto(
     @Json(name = "linked_category") val linkedCategory: String? = null,
     @Json(name = "image_url") val imageUrl: String? = null,
     @Json(name = "active") val active: Boolean = true
+) {
+    val resolvedId: String get() = id.ifBlank { mongoId.orEmpty() }
+}
+
+@JsonClass(generateAdapter = true)
+data class CatalogLookupsResponse(
+    @Json(name = "announcements") val announcements: List<String> = emptyList(),
+    @Json(name = "categories") val categories: List<String> = emptyList(),
+    @Json(name = "brands") val brands: List<String> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
-data class RemotePromotionsResponse(
-    @Json(name = "announcements") val announcements: List<String> = emptyList(),
-    @Json(name = "banners") val banners: List<RemoteBannerDto> = emptyList()
+data class RemoteProductReviewDto(
+    @Json(name = "id") val id: String = "",
+    @Json(name = "author_name") val authorName: String = "Verified Buyer",
+    @Json(name = "rating") val rating: Int = 5,
+    @Json(name = "comment") val comment: String = "",
+    @Json(name = "verified_purchase") val verifiedPurchase: Boolean = true,
+    @Json(name = "created_at") val createdAt: String = ""
 )
 
 @JsonClass(generateAdapter = true)
 data class HealthResponse(
     @Json(name = "status") val status: String = "ok",
-    @Json(name = "catalog_version") val catalogVersion: String? = null
+    @Json(name = "ok") val ok: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
 data class RemoteProductDto(
-    @Json(name = "id") val id: String,
+    @Json(name = "id") val id: String = "",
+    @Json(name = "_id") val mongoId: String? = null,
     @Json(name = "name") val name: String,
-    @Json(name = "brand") val brand: String,
+    @Json(name = "brand") val brand: String = "Muscle Tonik",
     @Json(name = "category") val category: String = "WHEY_PROTEIN",
     @Json(name = "price_inr") val priceInr: Int,
     @Json(name = "mrp_inr") val mrpInr: Int,
@@ -291,20 +296,16 @@ data class RemoteProductDto(
     @Json(name = "is_launching_offer") val isLaunchingOffer: Boolean = false,
     @Json(name = "is_trending") val isTrending: Boolean = false,
     @Json(name = "is_new") val isNew: Boolean = false
-)
+) {
+    val resolvedId: String get() = id.ifBlank { mongoId.orEmpty() }
+}
 
 interface MuscleTonikApiService {
 
-    @GET("health")
+    @GET("https://muscletonik.com/healthz")
     suspend fun healthCheck(): Response<HealthResponse>
 
-    @GET("promotions")
-    suspend fun getPromotions(): Response<RemotePromotionsResponse>
-
-    @GET("offers")
-    suspend fun getOffers(): Response<List<RemoteBannerDto>>
-
-    @GET("products")
+    @GET("catalog/products")
     suspend fun getProducts(
         @Query("search") search: String? = null,
         @Query("category") category: String? = null,
@@ -314,17 +315,17 @@ interface MuscleTonikApiService {
         @Query("limit") limit: Int? = null
     ): Response<List<RemoteProductDto>>
 
-    @GET("products/{id}")
+    @GET("catalog/products/{id}")
     suspend fun getProductById(@Path("id") id: String): Response<RemoteProductDto>
 
-    @GET("products/search")
-    suspend fun searchProducts(@Query("q") query: String): Response<List<RemoteProductDto>>
+    @GET("catalog/banners")
+    suspend fun getBanners(): Response<List<RemoteBannerDto>>
 
-    @GET("products/featured")
-    suspend fun getFeaturedProducts(): Response<List<RemoteProductDto>>
+    @GET("catalog/lookups")
+    suspend fun getLookups(): Response<CatalogLookupsResponse>
 
-    @GET("products/trending")
-    suspend fun getTrendingProducts(): Response<List<RemoteProductDto>>
+    @GET("catalog/products/{id}/reviews")
+    suspend fun getProductReviews(@Path("id") id: String): Response<List<RemoteProductReviewDto>>
 
     @POST("auth/login")
     suspend fun login(@Body request: LoginRequest): Response<AuthResponse>
@@ -335,8 +336,8 @@ interface MuscleTonikApiService {
     @POST("auth/refresh")
     suspend fun refreshToken(@Body request: RefreshTokenRequest): Response<AuthResponse>
 
-    @POST("auth/otp/send")
-    suspend fun sendOtp(@Body request: SendOtpRequest): Response<BasicMessageResponse>
+    @POST("auth/otp/request")
+    suspend fun requestOtp(@Body request: SendOtpRequest): Response<BasicMessageResponse>
 
     @POST("auth/otp/verify")
     suspend fun verifyOtp(@Body request: VerifyOtpRequest): Response<AuthResponse>
@@ -350,56 +351,41 @@ interface MuscleTonikApiService {
     @GET("auth/me")
     suspend fun getProfile(): Response<RemoteUserDto>
 
-    @PATCH("auth/me")
+    @POST("auth/profile")
     suspend fun updateProfile(@Body request: UpdateProfileRequest): Response<RemoteUserDto>
-
-    @GET("auth/addresses")
-    suspend fun getAddresses(): Response<List<AddressDto>>
-
-    @POST("auth/addresses")
-    suspend fun addAddress(@Body request: AddressDto): Response<AddressDto>
-
-    @PUT("auth/addresses/{id}")
-    suspend fun updateAddress(@Path("id") id: String, @Body request: AddressDto): Response<AddressDto>
-
-    @DELETE("auth/addresses/{id}")
-    suspend fun deleteAddress(@Path("id") id: String): Response<BasicMessageResponse>
 
     @POST("auth/logout")
     suspend fun logout(): Response<BasicMessageResponse>
 
-    @GET("cart")
-    suspend fun getCart(): Response<RemoteCartResponse>
-
-    @POST("cart/items")
-    suspend fun addCartItem(@Body request: RemoteCartItemRequest): Response<RemoteCartResponse>
-
-    @PUT("cart/items/{id}")
-    suspend fun updateCartItem(@Path("id") id: String, @Body request: RemoteCartItemRequest): Response<RemoteCartResponse>
-
-    @DELETE("cart/items/{id}")
-    suspend fun deleteCartItem(@Path("id") id: String): Response<RemoteCartResponse>
-
-    @POST("cart/apply-coupon")
-    suspend fun applyCartCoupon(@Body request: CouponValidateRequest): Response<CouponValidateResponse>
-
-    @POST("coupons/validate")
+    @POST("checkout/coupon")
     suspend fun validateCoupon(@Body request: CouponValidateRequest): Response<CouponValidateResponse>
 
-    @POST("checkout/validate")
-    suspend fun validateCheckout(@Body request: CheckoutValidateRequest): Response<CheckoutValidateResponse>
+    @POST("checkout/session")
+    suspend fun createCheckoutSession(@Body request: CheckoutSessionRequest): Response<CheckoutSessionResponse>
 
-    @GET("orders")
-    suspend fun getOrders(): Response<List<RemoteOrderTrackResponse>>
-
-    @GET("orders/{orderNumber}")
-    suspend fun getOrderDetails(@Path("orderNumber") orderNumber: String): Response<RemoteOrderTrackResponse>
-
-    @POST("orders")
+    @POST("checkout/order")
     suspend fun createOrder(
         @Header("Idempotency-Key") idempotencyKey: String,
         @Body request: RemoteOrderRequest
     ): Response<RemoteOrderTrackResponse>
+
+    @POST("checkout/cod")
+    suspend fun createCodOrder(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body request: RemoteOrderRequest
+    ): Response<RemoteOrderTrackResponse>
+
+    @POST("checkout/verify")
+    suspend fun verifyCheckoutPayment(@Body request: CheckoutVerifyRequest): Response<RemoteOrderTrackResponse>
+
+    @GET("orders")
+    suspend fun getOrders(): Response<List<RemoteOrderTrackResponse>>
+
+    @POST("orders/{orderNumber}/feedback")
+    suspend fun submitOrderFeedback(
+        @Path("orderNumber") orderNumber: String,
+        @Body request: OrderFeedbackRequest
+    ): Response<BasicMessageResponse>
 
     @GET("orders/{orderNumber}/track")
     suspend fun trackOrder(@Path("orderNumber") orderNumber: String): Response<RemoteOrderTrackResponse>
@@ -415,11 +401,22 @@ interface MuscleTonikApiService {
 }
 
 object MuscleTonikNetwork {
+    private val refreshLock = Any()
+
     fun buildRetrofit(
         baseUrlOverride: String? = null,
         tokenProvider: suspend () -> String,
+        refreshTokenProvider: (suspend () -> String)? = null,
+        onTokensRefreshed: (suspend (String, String?) -> Unit)? = null,
         onUnauthorized: () -> Unit = {}
     ): Retrofit {
+        val moshi = Moshi.Builder()
+            .addLast(KotlinJsonAdapterFactory())
+            .build()
+
+        val rawUrl = baseUrlOverride ?: BuildConfig.API_BASE_URL
+        val baseUrl = if (rawUrl.endsWith("/")) rawUrl else "$rawUrl/"
+
         val authInterceptor = Interceptor { chain ->
             val token = runBlocking { tokenProvider() }
             val original = chain.request()
@@ -429,26 +426,86 @@ object MuscleTonikNetwork {
             if (token.isNotBlank()) {
                 requestBuilder.header("Authorization", "Bearer $token")
             }
-            val response = chain.proceed(requestBuilder.build())
-            if (response.code == 401 && token.isNotBlank() && !original.url.encodedPath.contains("auth/")) {
-                onUnauthorized()
+            chain.proceed(requestBuilder.build())
+        }
+
+        val tokenAuthenticator = Authenticator { _, response ->
+            val path = response.request.url.encodedPath
+            if (path.contains("auth/")) {
+                return@Authenticator null
             }
-            response
+            var count = 1
+            var prior = response.priorResponse
+            while (prior != null) {
+                count++
+                prior = prior.priorResponse
+            }
+            if (count >= 2) {
+                onUnauthorized()
+                return@Authenticator null
+            }
+
+            synchronized(refreshLock) {
+                val latestAccess = runBlocking { tokenProvider() }
+                val reqAuth = response.request.header("Authorization")
+                if (latestAccess.isNotBlank() && reqAuth != "Bearer $latestAccess") {
+                    return@Authenticator response.request.newBuilder()
+                        .header("Authorization", "Bearer $latestAccess")
+                        .build()
+                }
+
+                val refreshToken = runBlocking { refreshTokenProvider?.invoke().orEmpty() }
+                if (refreshToken.isBlank()) {
+                    onUnauthorized()
+                    return@Authenticator null
+                }
+
+                val refreshClient = OkHttpClient.Builder()
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(12, TimeUnit.SECONDS)
+                    .build()
+                val refreshJson = moshi.adapter(RefreshTokenRequest::class.java)
+                    .toJson(RefreshTokenRequest(refreshToken = refreshToken))
+                val refreshReq = Request.Builder()
+                    .url("${baseUrl}auth/refresh")
+                    .post(refreshJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("Accept", "application/json")
+                    .header("X-Client-Platform", "android")
+                    .build()
+
+                val refreshed = try {
+                    refreshClient.newCall(refreshReq).execute().use { refreshResp ->
+                        val bodyStr = refreshResp.body?.string().orEmpty()
+                        if (refreshResp.isSuccessful && bodyStr.isNotBlank()) {
+                            moshi.adapter(AuthResponse::class.java).fromJson(bodyStr)
+                        } else null
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+
+                val newAccess = refreshed?.resolvedAccessToken.orEmpty()
+                if (newAccess.isNotBlank()) {
+                    runBlocking {
+                        onTokensRefreshed?.invoke(newAccess, refreshed?.resolvedRefreshToken)
+                    }
+                    return@Authenticator response.request.newBuilder()
+                        .header("Authorization", "Bearer $newAccess")
+                        .build()
+                }
+
+                onUnauthorized()
+                null
+            }
         }
 
         val okHttpClient = OkHttpClient.Builder()
             .addInterceptor(authInterceptor)
+            .authenticator(tokenAuthenticator)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .build()
-
-        val moshi = Moshi.Builder()
-            .addLast(KotlinJsonAdapterFactory())
-            .build()
-
-        val rawUrl = baseUrlOverride ?: BuildConfig.API_BASE_URL
-        val baseUrl = if (rawUrl.endsWith("/")) rawUrl else "$rawUrl/"
 
         return Retrofit.Builder()
             .baseUrl(baseUrl)
@@ -460,18 +517,32 @@ object MuscleTonikNetwork {
     fun createApiService(
         baseUrlOverride: String? = null,
         tokenProvider: suspend () -> String,
+        refreshTokenProvider: (suspend () -> String)? = null,
+        onTokensRefreshed: (suspend (String, String?) -> Unit)? = null,
         onUnauthorized: () -> Unit = {}
     ): MuscleTonikApiService {
-        return buildRetrofit(baseUrlOverride, tokenProvider, onUnauthorized)
-            .create(MuscleTonikApiService::class.java)
+        return buildRetrofit(
+            baseUrlOverride = baseUrlOverride,
+            tokenProvider = tokenProvider,
+            refreshTokenProvider = refreshTokenProvider,
+            onTokensRefreshed = onTokensRefreshed,
+            onUnauthorized = onUnauthorized
+        ).create(MuscleTonikApiService::class.java)
     }
 
     fun createAdminService(
         baseUrlOverride: String? = null,
         tokenProvider: suspend () -> String,
+        refreshTokenProvider: (suspend () -> String)? = null,
+        onTokensRefreshed: (suspend (String, String?) -> Unit)? = null,
         onUnauthorized: () -> Unit = {}
     ): MuscleTonikAdminApiService {
-        return buildRetrofit(baseUrlOverride, tokenProvider, onUnauthorized)
-            .create(MuscleTonikAdminApiService::class.java)
+        return buildRetrofit(
+            baseUrlOverride = baseUrlOverride,
+            tokenProvider = tokenProvider,
+            refreshTokenProvider = refreshTokenProvider,
+            onTokensRefreshed = onTokensRefreshed,
+            onUnauthorized = onUnauthorized
+        ).create(MuscleTonikAdminApiService::class.java)
     }
 }

@@ -20,7 +20,7 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    buildConfigField("String", "API_BASE_URL", "\"https://muscletonik.com/api/v1/\"")
+    buildConfigField("String", "API_BASE_URL", "\"https://muscletonik.com/api/\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

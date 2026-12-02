@@ -17,11 +17,15 @@ import retrofit2.http.Query
 
 @JsonClass(generateAdapter = true)
 data class AdminSessionVerifyResponse(
-    @Json(name = "authorized") val authorized: Boolean = false,
+    @Json(name = "authorized") val authorized: Boolean = true,
     @Json(name = "role") val role: String = "CUSTOMER",
     @Json(name = "permissions") val permissions: List<String> = emptyList(),
+    @Json(name = "user") val user: RemoteUserDto? = null,
     @Json(name = "server_time") val serverTime: String = ""
-)
+) {
+    val resolvedRole: String get() = user?.role?.takeIf { it.isNotBlank() } ?: role
+    val resolvedPermissions: List<String> get() = permissions.ifEmpty { user?.permissions.orEmpty() }
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminDailySalesPoint(
@@ -56,6 +60,12 @@ data class AdminDashboardResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class AdminAnalyticsResponse(
+    @Json(name = "sales_chart") val salesChart: List<AdminDailySalesPoint> = emptyList(),
+    @Json(name = "recent_transactions") val recentTransactions: List<AdminTransactionDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class AdminProductUpsertRequest(
     @Json(name = "name") val name: String,
     @Json(name = "brand") val brand: String,
@@ -75,6 +85,11 @@ data class AdminProductUpsertRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class AdminProductStatusRequest(
+    @Json(name = "active") val active: Boolean
+)
+
+@JsonClass(generateAdapter = true)
 data class AdminStockAdjustRequest(
     @Json(name = "stock_quantity") val stockQuantity: Int,
     @Json(name = "reason") val reason: String = "Mobile admin adjustment"
@@ -82,27 +97,12 @@ data class AdminStockAdjustRequest(
 
 @JsonClass(generateAdapter = true)
 data class AdminImageUploadResponse(
-    @Json(name = "image_url") val imageUrl: String,
+    @Json(name = "image_url") val imageUrl: String = "",
+    @Json(name = "url") val url: String? = null,
     @Json(name = "message") val message: String = "Uploaded"
-)
-
-@JsonClass(generateAdapter = true)
-data class AdminCategoryDto(
-    @Json(name = "id") val id: String,
-    @Json(name = "slug") val slug: String,
-    @Json(name = "name") val name: String,
-    @Json(name = "image_url") val imageUrl: String? = null,
-    @Json(name = "sort_order") val sortOrder: Int = 0,
-    @Json(name = "is_visible") val isVisible: Boolean = true
-)
-
-@JsonClass(generateAdapter = true)
-data class AdminCategoryUpsertRequest(
-    @Json(name = "name") val name: String,
-    @Json(name = "slug") val slug: String,
-    @Json(name = "sort_order") val sortOrder: Int = 0,
-    @Json(name = "is_visible") val isVisible: Boolean = true
-)
+) {
+    val resolvedUrl: String get() = imageUrl.ifBlank { url.orEmpty() }
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminBannerUpsertRequest(
@@ -122,7 +122,8 @@ data class AdminBannerUpsertRequest(
 
 @JsonClass(generateAdapter = true)
 data class AdminOrderDto(
-    @Json(name = "order_number") val orderNumber: String,
+    @Json(name = "id") val id: String = "",
+    @Json(name = "order_number") val orderNumber: String = "",
     @Json(name = "customer_name") val customerName: String = "",
     @Json(name = "customer_phone") val customerPhone: String = "",
     @Json(name = "items_summary") val itemsSummary: String = "",
@@ -135,7 +136,9 @@ data class AdminOrderDto(
     @Json(name = "courier_name") val courierName: String = "",
     @Json(name = "tracking_number") val trackingNumber: String = "",
     @Json(name = "created_at") val createdAt: String = ""
-)
+) {
+    val resolvedId: String get() = id.ifBlank { orderNumber }
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminOrderStatusUpdateRequest(
@@ -147,7 +150,7 @@ data class AdminOrderStatusUpdateRequest(
 
 @JsonClass(generateAdapter = true)
 data class AdminCustomerDto(
-    @Json(name = "id") val id: String,
+    @Json(name = "id") val id: String = "",
     @Json(name = "full_name") val fullName: String = "",
     @Json(name = "email") val email: String = "",
     @Json(name = "phone") val phone: String = "",
@@ -159,7 +162,7 @@ data class AdminCustomerDto(
 
 @JsonClass(generateAdapter = true)
 data class AdminCouponDto(
-    @Json(name = "id") val id: String,
+    @Json(name = "id") val id: String = "",
     @Json(name = "code") val code: String,
     @Json(name = "discount_type") val discountType: String = "PERCENT",
     @Json(name = "discount_value") val discountValue: Int = 10,
@@ -182,21 +185,12 @@ data class AdminCouponUpsertRequest(
 )
 
 @JsonClass(generateAdapter = true)
-data class AdminBatchCodeDto(
-    @Json(name = "id") val id: String,
-    @Json(name = "batch_code") val batchCode: String,
-    @Json(name = "product_name") val productName: String,
-    @Json(name = "importer_name") val importerName: String = "",
-    @Json(name = "active") val active: Boolean = true,
-    @Json(name = "verification_count") val verificationCount: Int = 0
-)
-
-@JsonClass(generateAdapter = true)
-data class AdminBatchCreateRequest(
-    @Json(name = "batch_code") val batchCode: String,
-    @Json(name = "product_name") val productName: String,
-    @Json(name = "importer_name") val importerName: String,
-    @Json(name = "active") val active: Boolean = true
+data class AdminAlertDto(
+    @Json(name = "id") val id: String = "",
+    @Json(name = "title") val title: String = "",
+    @Json(name = "body") val body: String = "",
+    @Json(name = "category") val category: String = "OFFER",
+    @Json(name = "created_at") val createdAt: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -207,34 +201,16 @@ data class AdminBroadcastRequest(
     @Json(name = "product_id") val productId: String? = null
 )
 
-@JsonClass(generateAdapter = true)
-data class AdminStoreSettingsDto(
-    @Json(name = "free_shipping_threshold_inr") val freeShippingThresholdInr: Int = 1999,
-    @Json(name = "flat_shipping_fee_inr") val flatShippingFeeInr: Int = 99,
-    @Json(name = "cod_enabled") val codEnabled: Boolean = true,
-    @Json(name = "cod_pin_prefix_start") val codPinPrefixStart: Int = 140,
-    @Json(name = "cod_pin_prefix_end") val codPinPrefixEnd: Int = 160,
-    @Json(name = "gst_percent") val gstPercent: Int = 18,
-    @Json(name = "store_support_phone") val storeSupportPhone: String = ""
-)
-
-@JsonClass(generateAdapter = true)
-data class AdminAuditLogDto(
-    @Json(name = "id") val id: String,
-    @Json(name = "actor_email") val actorEmail: String = "",
-    @Json(name = "action") val action: String = "",
-    @Json(name = "entity_type") val entityType: String = "",
-    @Json(name = "entity_id") val entityId: String = "",
-    @Json(name = "created_at") val createdAt: String = ""
-)
-
 interface MuscleTonikAdminApiService {
 
-    @GET("admin/session/verify")
+    @GET("admin/me")
     suspend fun verifyAdminSession(): Response<AdminSessionVerifyResponse>
 
-    @GET("admin/dashboard")
-    suspend fun getDashboard(): Response<AdminDashboardResponse>
+    @GET("admin/stats")
+    suspend fun getStats(): Response<AdminDashboardResponse>
+
+    @GET("admin/analytics")
+    suspend fun getAnalytics(): Response<AdminAnalyticsResponse>
 
     @GET("admin/products")
     suspend fun getAdminProducts(@Query("search") search: String? = null): Response<List<RemoteProductDto>>
@@ -251,24 +227,32 @@ interface MuscleTonikAdminApiService {
     @DELETE("admin/products/{id}")
     suspend fun archiveProduct(@Path("id") id: String): Response<BasicMessageResponse>
 
-    @Multipart
-    @POST("admin/products/{id}/image")
-    suspend fun uploadProductImage(
+    @PATCH("admin/products/{id}/status")
+    suspend fun updateProductStatus(
         @Path("id") id: String,
-        @Part image: MultipartBody.Part
-    ): Response<AdminImageUploadResponse>
+        @Body request: AdminProductStatusRequest
+    ): Response<RemoteProductDto>
 
-    @PATCH("admin/inventory/{id}")
+    @GET("admin/inventory")
+    suspend fun getInventory(): Response<List<RemoteProductDto>>
+
+    @POST("admin/inventory/{id}/stock")
     suspend fun adjustStock(
         @Path("id") productId: String,
         @Body request: AdminStockAdjustRequest
     ): Response<RemoteProductDto>
 
-    @GET("admin/categories")
-    suspend fun getCategories(): Response<List<AdminCategoryDto>>
+    @Multipart
+    @POST("admin/uploads/products")
+    suspend fun uploadProductImage(
+        @Part image: MultipartBody.Part
+    ): Response<AdminImageUploadResponse>
 
-    @POST("admin/categories")
-    suspend fun createCategory(@Body request: AdminCategoryUpsertRequest): Response<AdminCategoryDto>
+    @Multipart
+    @POST("admin/uploads/banners")
+    suspend fun uploadBannerImage(
+        @Part image: MultipartBody.Part
+    ): Response<AdminImageUploadResponse>
 
     @GET("admin/banners")
     suspend fun getBanners(): Response<List<RemoteBannerDto>>
@@ -276,18 +260,12 @@ interface MuscleTonikAdminApiService {
     @POST("admin/banners")
     suspend fun createBanner(@Body request: AdminBannerUpsertRequest): Response<RemoteBannerDto>
 
-    @PUT("admin/banners/{id}")
-    suspend fun updateBanner(
-        @Path("id") id: String,
-        @Body request: AdminBannerUpsertRequest
-    ): Response<RemoteBannerDto>
-
-    @GET("admin/orders")
+    @GET("orders/admin")
     suspend fun getAdminOrders(@Query("status") status: String? = null): Response<List<AdminOrderDto>>
 
-    @PATCH("admin/orders/{orderNumber}/status")
+    @PATCH("orders/admin/{id}")
     suspend fun updateOrderStatus(
-        @Path("orderNumber") orderNumber: String,
+        @Path("id") orderId: String,
         @Body request: AdminOrderStatusUpdateRequest
     ): Response<AdminOrderDto>
 
@@ -300,24 +278,9 @@ interface MuscleTonikAdminApiService {
     @POST("admin/coupons")
     suspend fun createCoupon(@Body request: AdminCouponUpsertRequest): Response<AdminCouponDto>
 
-    @PATCH("admin/coupons/{id}/toggle")
-    suspend fun toggleCoupon(@Path("id") id: String): Response<AdminCouponDto>
+    @GET("admin/alerts")
+    suspend fun getAlerts(): Response<List<AdminAlertDto>>
 
-    @GET("admin/authenticity-batches")
-    suspend fun getBatches(): Response<List<AdminBatchCodeDto>>
-
-    @POST("admin/authenticity-batches")
-    suspend fun createBatch(@Body request: AdminBatchCreateRequest): Response<AdminBatchCodeDto>
-
-    @GET("admin/settings")
-    suspend fun getSettings(): Response<AdminStoreSettingsDto>
-
-    @PATCH("admin/settings")
-    suspend fun updateSettings(@Body request: AdminStoreSettingsDto): Response<AdminStoreSettingsDto>
-
-    @POST("admin/notifications/broadcast")
-    suspend fun broadcastNotification(@Body request: AdminBroadcastRequest): Response<BasicMessageResponse>
-
-    @GET("admin/audit-logs")
-    suspend fun getAuditLogs(): Response<List<AdminAuditLogDto>>
+    @POST("admin/alerts")
+    suspend fun broadcastAlert(@Body request: AdminBroadcastRequest): Response<BasicMessageResponse>
 }

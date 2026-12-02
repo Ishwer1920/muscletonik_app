@@ -239,7 +239,7 @@ internal fun AdminProductRowCard(
                     )
                 }
                 Row {
-                    IconButton(onClick = onEdit, modifier = Modifier.testTag("admin_edit_product_${product.id}")) {
+                    IconButton(onClick = onEdit, modifier = Modifier.testTag("admin_edit_product_${product.resolvedId}")) {
                         Icon(Icons.Outlined.Edit, contentDescription = "Edit product", tint = ElectricLime)
                     }
                     IconButton(onClick = onArchive) {

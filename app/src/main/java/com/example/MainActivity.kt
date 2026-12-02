@@ -128,10 +128,6 @@ fun MuscleTonikApp(
         viewModel.onAppForegrounded()
     }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        viewModel.onAppForegrounded()
-    }
-
     LaunchedEffect(uiState.snackbarMessage) {
         val message = uiState.snackbarMessage
         if (message != null) {
