@@ -1,0 +1,1466 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AppTab
+import com.example.data.CartItemEntity
+import com.example.data.CouponValidationState
+import com.example.data.MemberProfile
+import com.example.data.MuscleTonikCatalog
+import com.example.data.MuscleTonikDatabase
+import com.example.data.MuscleTonikRepository
+import com.example.data.OrderEntity
+import com.example.data.PincodeCheckResult
+import com.example.data.PincodeValidator
+import com.example.data.Product
+import com.example.data.SealVerificationResult
+import com.example.data.SessionStore
+import com.example.data.SortOption
+import com.example.data.StoreAlertItem
+import com.example.data.SupplementCategory
+import com.example.data.TrackedOrderStatus
+import com.example.data.TrainingGoal
+import com.example.data.HeroBannerOffer
+import com.example.data.UserRole
+import com.example.network.AddressDto
+import com.example.network.CouponValidateRequest
+import com.example.network.ForgotPasswordRequest
+import com.example.network.LoginRequest
+import com.example.network.MuscleTonikNetwork
+import com.example.network.RefreshTokenRequest
+import com.example.network.RegisterRequest
+import com.example.network.RemoteBannerDto
+import com.example.network.RemoteOrderItemDto
+import com.example.network.RemoteOrderRequest
+import com.example.network.RemoteProductDto
+import com.example.network.SealVerifyRequest
+import com.example.network.SendOtpRequest
+import com.example.network.UpdateProfileRequest
+import com.example.network.VerifyOtpRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+data class CartLineItem(
+    val entity: CartItemEntity,
+    val product: Product
+) {
+    val lineTotalInr: Int get() = product.priceInr * entity.quantity
+    val lineMrpInr: Int get() = product.mrpInr * entity.quantity
+}
+
+data class FilterState(
+    val selectedBrand: String? = null,
+    val selectedGoal: TrainingGoal? = null,
+    val codOnly: Boolean = false,
+    val inStockOnly: Boolean = false,
+    val maxPriceInr: Int = 12000,
+    val minRating: Double = 0.0,
+    val sortOption: SortOption = SortOption.FEATURED
+) {
+    val hasActiveFilters: Boolean
+        get() = selectedBrand != null ||
+            selectedGoal != null ||
+            codOnly ||
+            inStockOnly ||
+            maxPriceInr < 12000 ||
+            minRating > 0.0 ||
+            sortOption != SortOption.FEATURED
+}
+
+data class AuthUiState(
+    val isSheetOpen: Boolean = false,
+    val isLoading: Boolean = false,
+    val otpSentToPhone: String? = null,
+    val errorMessage: String? = null,
+    val statusNotice: String? = null
+)
+
+data class CheckoutFormInput(
+    val fullName: String,
+    val phone: String,
+    val email: String,
+    val addressLine: String,
+    val city: String,
+    val state: String,
+    val pincode: String
+)
+
+data class MuscleTonikUiState(
+    val currentTab: AppTab = AppTab.HOME,
+    val isSearchActive: Boolean = false,
+    val selectedCategory: SupplementCategory = SupplementCategory.ALL,
+    val searchQuery: String = "",
+    val recentSearches: List<String> = emptyList(),
+    val filterState: FilterState = FilterState(),
+    val announcements: List<String> = MuscleTonikCatalog.defaultAnnouncements,
+    val heroBanners: List<HeroBannerOffer> = MuscleTonikCatalog.heroBanners,
+    val allProducts: List<Product> = MuscleTonikCatalog.products,
+    val filteredProducts: List<Product> = MuscleTonikCatalog.products,
+    val selectedProduct: Product? = null,
+    val cartLines: List<CartLineItem> = emptyList(),
+    val favoriteIds: Set<String> = emptySet(),
+    val orders: List<OrderEntity> = emptyList(),
+    val completedIntakeSlotIds: Set<String> = emptySet(),
+    val notifications: List<StoreAlertItem> = emptyList(),
+    val readAlertIds: Set<String> = emptySet(),
+    val memberProfile: MemberProfile = MemberProfile(),
+    val isAdminModeOpen: Boolean = false,
+    val pincodeCheck: PincodeCheckResult = PincodeValidator.evaluate("144003"),
+    val trackedOrder: TrackedOrderStatus? = null,
+    val isTrackingLoading: Boolean = false,
+    val isCatalogLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val isVpsCatalogLive: Boolean = false,
+    val isPlacingOrder: Boolean = false,
+    val openCheckoutStep: Boolean = false,
+    val authUi: AuthUiState = AuthUiState(),
+    val couponState: CouponValidationState = CouponValidationState(),
+    val selectedPaymentMethod: String = "UPI (GPay / PhonePe)",
+    val passRemainingSeconds: Int = 9 * 3600 + 58 * 60 + 47,
+    val passSeedNonce: Int = 1,
+    val snackbarMessage: String? = null
+) {
+    val cartItemCount: Int get() = cartLines.sumOf { it.entity.quantity }
+    val cartSubtotalInr: Int get() = cartLines.sumOf { it.lineTotalInr }
+    val cartMrpTotalInr: Int get() = cartLines.sumOf { it.lineMrpInr }
+    val promoDiscountInr: Int
+        get() = if (couponState.isServerVerified && !couponState.code.isNullOrBlank()) {
+            couponState.discountInr.coerceIn(0, cartSubtotalInr)
+        } else 0
+    val deliveryFeeInr: Int
+        get() = if (cartSubtotalInr == 0 || cartSubtotalInr >= 1999) 0 else 99
+    val cartGrandTotalInr: Int
+        get() = (cartSubtotalInr - promoDiscountInr + deliveryFeeInr).coerceAtLeast(0)
+    val totalSavingsInr: Int
+        get() = (cartMrpTotalInr - cartSubtotalInr + promoDiscountInr).coerceAtLeast(0)
+    val unreadAlertsCount: Int
+        get() = notifications.count { it.isUnread && it.id !in readAlertIds }
+}
+
+private data class LocalUiInputs(
+    val currentTab: AppTab = AppTab.HOME,
+    val isSearchActive: Boolean = false,
+    val selectedCategory: SupplementCategory = SupplementCategory.ALL,
+    val searchQuery: String = "",
+    val filterState: FilterState = FilterState(),
+    val announcements: List<String> = MuscleTonikCatalog.defaultAnnouncements,
+    val heroBanners: List<HeroBannerOffer> = MuscleTonikCatalog.heroBanners,
+    val liveProducts: List<Product> = MuscleTonikCatalog.products,
+    val notifications: List<StoreAlertItem> = emptyList(),
+    val isAdminModeOpen: Boolean = false,
+    val isCatalogLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val isVpsCatalogLive: Boolean = false,
+    val isPlacingOrder: Boolean = false,
+    val openCheckoutStep: Boolean = false,
+    val selectedProductId: String? = null,
+    val readAlertIds: Set<String> = emptySet(),
+    val trackedOrder: TrackedOrderStatus? = null,
+    val isTrackingLoading: Boolean = false,
+    val authUi: AuthUiState = AuthUiState(),
+    val couponState: CouponValidationState = CouponValidationState(),
+    val selectedPaymentMethod: String = "UPI (GPay / PhonePe)",
+    val passRemainingSeconds: Int = 9 * 3600 + 58 * 60 + 47,
+    val passSeedNonce: Int = 1,
+    val snackbarMessage: String? = null
+)
+
+private data class PersistedDataBundle(
+    val cartEntities: List<CartItemEntity>,
+    val favIds: List<String>,
+    val orders: List<OrderEntity>,
+    val completedSlots: Set<String>
+)
+
+class MuscleTonikViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository: MuscleTonikRepository = MuscleTonikRepository(
+        MuscleTonikDatabase.getInstance(application).dao()
+    )
+    private val sessionStore = SessionStore(application)
+    private val apiService = MuscleTonikNetwork.createApiService(
+        tokenProvider = { sessionStore.getAccessToken() },
+        onUnauthorized = { handleExpiredToken() }
+    )
+
+    private val localInputs = MutableStateFlow(LocalUiInputs())
+
+    private val persistedFlow = combine(
+        repository.cartItems,
+        repository.favoriteIds,
+        repository.orders,
+        repository.dailyIntake
+    ) { cartEntities, favIds, orders, intakeList ->
+        PersistedDataBundle(
+            cartEntities = cartEntities,
+            favIds = favIds,
+            orders = orders,
+            completedSlots = intakeList.filter { it.completed }.map { it.slotId }.toSet()
+        )
+    }
+
+    val uiState: StateFlow<MuscleTonikUiState> = combine(
+        localInputs,
+        persistedFlow,
+        sessionStore.sessionFlow
+    ) { inputs, persisted, session ->
+        val filtered = computeFilteredProducts(
+            source = inputs.liveProducts,
+            category = inputs.selectedCategory,
+            query = inputs.searchQuery,
+            filter = inputs.filterState
+        )
+        val cartLines = persisted.cartEntities.mapNotNull { entity ->
+            inputs.liveProducts.firstOrNull { it.id == entity.productId }?.let { product ->
+                CartLineItem(entity = entity, product = product)
+            }
+        }
+        val pincodeCheck = PincodeValidator.evaluate(session.pincode)
+        val resolvedPayment = if (!pincodeCheck.isPunjabCodEligible &&
+            inputs.selectedPaymentMethod == "Cash on Delivery"
+        ) {
+            "UPI (GPay / PhonePe)"
+        } else {
+            inputs.selectedPaymentMethod
+        }
+
+        MuscleTonikUiState(
+            currentTab = inputs.currentTab,
+            isSearchActive = inputs.isSearchActive,
+            selectedCategory = inputs.selectedCategory,
+            searchQuery = inputs.searchQuery,
+            recentSearches = session.recentSearches,
+            filterState = inputs.filterState,
+            announcements = inputs.announcements,
+            heroBanners = inputs.heroBanners,
+            allProducts = inputs.liveProducts,
+            filteredProducts = filtered,
+            selectedProduct = inputs.selectedProductId?.let { id ->
+                inputs.liveProducts.firstOrNull { it.id == id }
+            },
+            cartLines = cartLines,
+            favoriteIds = persisted.favIds.toSet(),
+            orders = persisted.orders,
+            completedIntakeSlotIds = persisted.completedSlots,
+            notifications = inputs.notifications,
+            readAlertIds = inputs.readAlertIds,
+            memberProfile = MemberProfile(
+                isSignedIn = session.isSignedIn,
+                isVpsSynced = session.isVpsVerifiedSession,
+                role = session.role,
+                permissions = session.permissions,
+                email = session.email,
+                fullName = session.fullName,
+                phone = session.phone,
+                memberId = session.memberId,
+                passToken = session.passToken,
+                tier = session.tier,
+                rewardPoints = session.rewardPoints,
+                addressLine = session.addressLine,
+                city = session.city,
+                state = session.state,
+                pincode = session.pincode
+            ),
+            isAdminModeOpen = inputs.isAdminModeOpen && session.isSignedIn && session.isVpsVerifiedSession && session.role.isAdminRole,
+            pincodeCheck = pincodeCheck,
+            trackedOrder = inputs.trackedOrder,
+            isTrackingLoading = inputs.isTrackingLoading,
+            isCatalogLoading = inputs.isCatalogLoading,
+            isRefreshing = inputs.isRefreshing,
+            isVpsCatalogLive = inputs.isVpsCatalogLive,
+            isPlacingOrder = inputs.isPlacingOrder,
+            openCheckoutStep = inputs.openCheckoutStep,
+            authUi = inputs.authUi,
+            couponState = inputs.couponState,
+            selectedPaymentMethod = resolvedPayment,
+            passRemainingSeconds = inputs.passRemainingSeconds,
+            passSeedNonce = inputs.passSeedNonce,
+            snackbarMessage = inputs.snackbarMessage
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = MuscleTonikUiState()
+    )
+
+    init {
+        startPassTimer()
+        syncAllFromVps(isManualRefresh = false)
+    }
+
+    private fun handleExpiredToken() {
+        viewModelScope.launch {
+            val refresh = sessionStore.getRefreshToken()
+            if (refresh.isNotBlank()) {
+                try {
+                    val resp = withContext(Dispatchers.IO) {
+                        apiService.refreshToken(RefreshTokenRequest(refreshToken = refresh))
+                    }
+                    val body = resp.body()
+                    if (resp.isSuccessful && body != null) {
+                        sessionStore.updateTokens(body.accessToken, body.refreshToken)
+                        syncProfileRoleFromServer()
+                        return@launch
+                    }
+                } catch (_: Exception) {
+                    // Fall through to clean sign-out
+                }
+            }
+            sessionStore.signOut()
+            localInputs.update {
+                it.copy(
+                    isAdminModeOpen = false,
+                    snackbarMessage = "Your muscletonik.com session expired. Please sign in again."
+                )
+            }
+        }
+    }
+
+    fun onAppForegrounded() {
+        syncAllFromVps(isManualRefresh = false)
+        syncProfileRoleFromServer()
+    }
+
+    fun openAdminDashboard() {
+        val profile = uiState.value.memberProfile
+        if (!profile.isAdmin) {
+            showMessage("Administrator access requires an authorized backend role.")
+            return
+        }
+        localInputs.update { it.copy(isAdminModeOpen = true) }
+    }
+
+    fun closeAdminDashboard() {
+        localInputs.update { it.copy(isAdminModeOpen = false) }
+        syncAllFromVps(isManualRefresh = false)
+    }
+
+    fun syncProfileRoleFromServer() {
+        viewModelScope.launch {
+            if (sessionStore.getAccessToken().isBlank()) return@launch
+            try {
+                val resp = withContext(Dispatchers.IO) { apiService.getProfile() }
+                val user = resp.body()
+                if (resp.isSuccessful && user != null) {
+                    sessionStore.updateRoleAndProfileFromServer(
+                        role = UserRole.fromApi(user.role),
+                        permissions = user.permissions.toSet(),
+                        email = user.email,
+                        fullName = user.fullName,
+                        phone = user.phone,
+                        memberId = user.memberId,
+                        passToken = user.passToken,
+                        tier = user.tier,
+                        rewardPoints = user.rewardPoints
+                    )
+                }
+            } catch (_: Exception) {
+                // Keep existing verified session metadata until server is reachable
+            }
+        }
+    }
+
+    private fun startPassTimer() {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(1_000L)
+                localInputs.update { state ->
+                    val next = if (state.passRemainingSeconds > 1) {
+                        state.passRemainingSeconds - 1
+                    } else {
+                        10 * 3600 - 1
+                    }
+                    state.copy(passRemainingSeconds = next)
+                }
+            }
+        }
+    }
+
+    fun syncAllFromVps(isManualRefresh: Boolean = true) {
+        viewModelScope.launch {
+            localInputs.update {
+                it.copy(
+                    isCatalogLoading = !isManualRefresh && it.liveProducts.isEmpty(),
+                    isRefreshing = isManualRefresh
+                )
+            }
+            // Fetch live announcements & dynamic hero banners from GET /promotions and GET /offers
+            try {
+                val promoResp = withContext(Dispatchers.IO) { apiService.getPromotions() }
+                val promoBody = promoResp.body()
+                val remoteAnnouncements = promoBody?.announcements?.filter { it.isNotBlank() }
+                if (promoResp.isSuccessful && !remoteAnnouncements.isNullOrEmpty()) {
+                    localInputs.update { it.copy(announcements = remoteAnnouncements) }
+                }
+                val remoteBanners = promoBody?.banners?.filter { it.active }
+                if (promoResp.isSuccessful && !remoteBanners.isNullOrEmpty()) {
+                    localInputs.update { it.copy(heroBanners = remoteBanners.mapIndexed(::mapRemoteBanner)) }
+                } else {
+                    val offersResp = withContext(Dispatchers.IO) { apiService.getOffers() }
+                    val offerBanners = offersResp.body()?.filter { it.active }
+                    if (offersResp.isSuccessful && !offerBanners.isNullOrEmpty()) {
+                        localInputs.update { it.copy(heroBanners = offerBanners.mapIndexed(::mapRemoteBanner)) }
+                    }
+                }
+            } catch (_: Exception) {
+                // Keep default Muscle Tonik announcement strip & hero offers
+            }
+
+            // Fetch live product catalog from GET /products
+            var catalogSynced = false
+            try {
+                val resp = withContext(Dispatchers.IO) { apiService.getProducts() }
+                val remoteItems = resp.body()
+                if (resp.isSuccessful && !remoteItems.isNullOrEmpty()) {
+                    val mapped = remoteItems.mapIndexed { idx, dto -> mapRemoteProduct(dto, idx) }
+                    catalogSynced = true
+                    localInputs.update {
+                        it.copy(
+                            liveProducts = mapped,
+                            isVpsCatalogLive = true,
+                            isCatalogLoading = false,
+                            isRefreshing = false
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                // Retain bundled catalog gracefully
+            }
+
+            // Fetch real server notifications if backend exposes GET /notifications (never fabricate fake alerts)
+            try {
+                val notifResp = withContext(Dispatchers.IO) { apiService.getNotifications() }
+                val remoteNotifs = notifResp.body()
+                if (notifResp.isSuccessful && remoteNotifs != null) {
+                    val mappedAlerts = remoteNotifs.map { dto ->
+                        StoreAlertItem(
+                            id = dto.id,
+                            title = dto.title,
+                            body = dto.body,
+                            timestampLabel = dto.timestamp,
+                            categoryTag = dto.category,
+                            isUnread = dto.isUnread,
+                            linkedProductId = dto.productId,
+                            linkedOrderNumber = dto.orderNumber
+                        )
+                    }
+                    localInputs.update { it.copy(notifications = mappedAlerts) }
+                }
+            } catch (_: Exception) {
+                // Leave notifications list honest/empty when backend notification feed is unavailable
+            }
+
+            if (!catalogSynced) {
+                localInputs.update {
+                    it.copy(
+                        isCatalogLoading = false,
+                        isRefreshing = false,
+                        snackbarMessage = if (isManualRefresh) {
+                            "Could not reach muscletonik.com/api/v1/products — showing cached catalog"
+                        } else it.snackbarMessage
+                    )
+                }
+            } else if (isManualRefresh) {
+                showMessage("Catalog synced live from muscletonik.com")
+            }
+        }
+    }
+
+    private fun mapRemoteBanner(idx: Int, dto: RemoteBannerDto): HeroBannerOffer {
+        val fallback = MuscleTonikCatalog.heroBanners[idx % MuscleTonikCatalog.heroBanners.size]
+        val cat = dto.linkedCategory?.let { raw ->
+            SupplementCategory.entries.firstOrNull {
+                it.name.equals(raw, ignoreCase = true) || it.label.equals(raw, ignoreCase = true)
+            }
+        }
+        return HeroBannerOffer(
+            id = dto.id,
+            eyebrow = dto.eyebrow.ifBlank { fallback.eyebrow },
+            headline = dto.headline,
+            priceHighlight = dto.priceHighlight,
+            subtitle = dto.subtitle,
+            ctaLabel = dto.ctaLabel.ifBlank { "Shop Now" },
+            badgeText = dto.badgeText,
+            linkedProductId = dto.linkedProductId,
+            linkedCategory = cat,
+            imageResId = fallback.imageResId,
+            imageUrl = dto.imageUrl
+        )
+    }
+
+    private fun mapRemoteProduct(dto: RemoteProductDto, idx: Int): Product {
+        val fallback = MuscleTonikCatalog.products[idx % MuscleTonikCatalog.products.size]
+        val cat = SupplementCategory.entries.firstOrNull {
+            it.name.equals(dto.category, ignoreCase = true) ||
+                it.label.equals(dto.category, ignoreCase = true)
+        } ?: fallback.category
+        return fallback.copy(
+            id = dto.id,
+            name = dto.name,
+            brand = dto.brand,
+            category = cat,
+            priceInr = dto.priceInr,
+            mrpInr = dto.mrpInr,
+            weightLabel = dto.weightLabel.ifBlank { fallback.weightLabel },
+            imageUrl = dto.imageUrl,
+            galleryUrls = dto.galleryUrls.orEmpty(),
+            inStock = dto.inStock && dto.stockQuantity > 0,
+            stockQuantity = dto.stockQuantity.coerceAtLeast(0),
+            rating = dto.rating,
+            reviewCount = dto.reviewCount,
+            description = dto.description?.takeIf { it.isNotBlank() } ?: fallback.description,
+            benefits = dto.benefits?.takeIf { it.isNotEmpty() } ?: fallback.benefits,
+            ingredients = dto.ingredients,
+            nutritionInfo = dto.nutritionInfo,
+            howToUse = dto.howToUse ?: fallback.howToUse,
+            flavorOptions = dto.flavorOptions?.takeIf { it.isNotEmpty() } ?: fallback.flavorOptions,
+            sizeOptions = dto.sizeOptions?.takeIf { it.isNotEmpty() } ?: fallback.sizeOptions,
+            isLaunchingOffer = dto.isLaunchingOffer,
+            isTrending = dto.isTrending,
+            isNew = dto.isNew
+        )
+    }
+
+    private fun computeFilteredProducts(
+        source: List<Product>,
+        category: SupplementCategory,
+        query: String,
+        filter: FilterState
+    ): List<Product> {
+        val trimmed = query.trim().lowercase()
+        val matching = source.filter { product ->
+            val categoryMatch = category == SupplementCategory.ALL || product.category == category
+            val brandMatch = filter.selectedBrand == null ||
+                product.brand.equals(filter.selectedBrand, ignoreCase = true)
+            val goalMatch = filter.selectedGoal == null || filter.selectedGoal in product.goals
+            val codMatch = !filter.codOnly || product.isCodEligible
+            val stockMatch = !filter.inStockOnly || product.inStock
+            val priceMatch = product.priceInr <= filter.maxPriceInr
+            val ratingMatch = filter.minRating <= 0.0 || (product.rating ?: 0.0) >= filter.minRating
+            val queryMatch = trimmed.isEmpty() ||
+                product.name.lowercase().contains(trimmed) ||
+                product.brand.lowercase().contains(trimmed) ||
+                product.category.label.lowercase().contains(trimmed) ||
+                product.tags.any { it.lowercase().contains(trimmed) }
+            categoryMatch && brandMatch && goalMatch && codMatch && stockMatch && priceMatch && ratingMatch && queryMatch
+        }
+
+        return when (filter.sortOption) {
+            SortOption.FEATURED -> matching.sortedWith(
+                compareByDescending<Product> { it.isLaunchingOffer }
+                    .thenByDescending { it.isTrending }
+                    .thenByDescending { it.discountPercent }
+            )
+            SortOption.DISCOUNT_HIGH -> matching.sortedByDescending { it.discountPercent }
+            SortOption.PRICE_LOW_HIGH -> matching.sortedBy { it.priceInr }
+            SortOption.PRICE_HIGH_LOW -> matching.sortedByDescending { it.priceInr }
+            SortOption.RATING_HIGH -> matching.sortedByDescending { it.rating ?: 0.0 }
+        }
+    }
+
+    fun selectTab(tab: AppTab) {
+        localInputs.update {
+            it.copy(
+                currentTab = tab,
+                selectedProductId = null,
+                openCheckoutStep = if (tab != AppTab.CART) false else it.openCheckoutStep,
+                isSearchActive = if (tab != AppTab.HOME) false else it.isSearchActive
+            )
+        }
+    }
+
+    fun toggleSearchActive(active: Boolean) {
+        localInputs.update {
+            it.copy(
+                currentTab = AppTab.HOME,
+                isSearchActive = active,
+                searchQuery = if (!active) "" else it.searchQuery
+            )
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        localInputs.update { it.copy(searchQuery = query, isSearchActive = true) }
+    }
+
+    fun submitSearchQuery(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        localInputs.update { it.copy(searchQuery = clean, isSearchActive = true, currentTab = AppTab.HOME) }
+        viewModelScope.launch {
+            sessionStore.recordRecentSearch(clean)
+            // Query live product search API when available
+            try {
+                val resp = withContext(Dispatchers.IO) { apiService.getProducts(search = clean) }
+                val remoteItems = resp.body()
+                if (resp.isSuccessful && !remoteItems.isNullOrEmpty()) {
+                    val mapped = remoteItems.mapIndexed { idx, dto -> mapRemoteProduct(dto, idx) }
+                    localInputs.update { state ->
+                        val mergedById = (state.liveProducts + mapped).associateBy { it.id }.values.toList()
+                        state.copy(liveProducts = mergedById, isVpsCatalogLive = true)
+                    }
+                }
+            } catch (_: Exception) {
+                // Local filtered catalog still responds immediately
+            }
+        }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { sessionStore.clearRecentSearches() }
+    }
+
+    fun selectGoalFilter(goal: TrainingGoal?) {
+        localInputs.update {
+            val nextGoal = if (it.filterState.selectedGoal == goal) null else goal
+            it.copy(
+                currentTab = AppTab.HOME,
+                filterState = it.filterState.copy(selectedGoal = nextGoal)
+            )
+        }
+    }
+
+    fun selectCategory(category: SupplementCategory) {
+        localInputs.update {
+            it.copy(currentTab = AppTab.HOME, selectedCategory = category)
+        }
+    }
+
+    fun updateFilterState(filter: FilterState) {
+        localInputs.update { it.copy(filterState = filter) }
+    }
+
+    fun filterByBrand(brand: String?) {
+        localInputs.update {
+            it.copy(
+                currentTab = AppTab.HOME,
+                selectedCategory = SupplementCategory.ALL,
+                filterState = it.filterState.copy(selectedBrand = brand),
+                selectedProductId = null
+            )
+        }
+    }
+
+    fun resetFilters() {
+        localInputs.update {
+            it.copy(
+                selectedCategory = SupplementCategory.ALL,
+                searchQuery = "",
+                isSearchActive = false,
+                filterState = FilterState()
+            )
+        }
+    }
+
+    fun openProductDetail(productId: String) {
+        localInputs.update { it.copy(selectedProductId = productId) }
+    }
+
+    fun closeProductDetail() {
+        localInputs.update { it.copy(selectedProductId = null) }
+    }
+
+    fun markAlertRead(alertId: String) {
+        localInputs.update { it.copy(readAlertIds = it.readAlertIds + alertId) }
+    }
+
+    fun setCheckoutStep(open: Boolean) {
+        localInputs.update { it.copy(openCheckoutStep = open) }
+    }
+
+    // Unified Hostinger VPS Account Authentication
+    fun openAuthSheet() {
+        localInputs.update { it.copy(authUi = AuthUiState(isSheetOpen = true)) }
+    }
+
+    fun closeAuthSheet() {
+        localInputs.update { it.copy(authUi = AuthUiState(isSheetOpen = false)) }
+    }
+
+    fun signInWithPassword(identifier: String, password: String) {
+        val cleanId = identifier.trim()
+        if (cleanId.length < 4) {
+            setAuthError("Enter a valid email or 10-digit mobile number.")
+            return
+        }
+        if (password.length < 6) {
+            setAuthError("Password must be at least 6 characters.")
+            return
+        }
+        viewModelScope.launch {
+            localInputs.update {
+                it.copy(authUi = it.authUi.copy(isLoading = true, errorMessage = null, statusNotice = null))
+            }
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    apiService.login(LoginRequest(identifier = cleanId, password = password))
+                }
+                if (response.isSuccessful && response.body() != null) {
+                    val body = response.body()!!
+                    sessionStore.saveAuthenticatedSession(
+                        accessToken = body.accessToken,
+                        refreshToken = body.refreshToken,
+                        isVpsVerified = true,
+                        role = UserRole.fromApi(body.user.role),
+                        permissions = body.user.permissions.toSet(),
+                        email = body.user.email.ifBlank { cleanId },
+                        fullName = body.user.fullName.ifBlank { "Muscle Tonik Member" },
+                        phone = body.user.phone,
+                        memberId = body.user.memberId,
+                        passToken = body.user.passToken,
+                        tier = body.user.tier,
+                        rewardPoints = body.user.rewardPoints
+                    )
+                    localInputs.update {
+                        it.copy(
+                            authUi = AuthUiState(isSheetOpen = false),
+                            snackbarMessage = "Signed in & synced with muscletonik.com"
+                        )
+                    }
+                    syncOrdersFromVps()
+                    refreshMemberPass()
+                } else {
+                    val code = response.code()
+                    val msg = when (code) {
+                        401, 403 -> "Incorrect email/phone or password on muscletonik.com."
+                        404 -> "Backend endpoint /api/v1/auth/login is not mounted yet on muscletonik.com."
+                        else -> "Server responded with HTTP $code."
+                    }
+                    setAuthError(msg)
+                }
+            } catch (_: Exception) {
+                setAuthError("Unable to reach https://muscletonik.com/api/v1/auth/login. Check your connection or VPS API deployment.")
+            }
+        }
+    }
+
+    fun registerAccount(fullName: String, email: String, phone: String, password: String) {
+        val cleanName = fullName.trim()
+        val cleanEmail = email.trim()
+        val cleanPhone = phone.filter { it.isDigit() }
+        if (cleanName.length < 2) {
+            setAuthError("Enter your full name.")
+            return
+        }
+        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            setAuthError("Enter a valid email address.")
+            return
+        }
+        if (cleanPhone.length < 10) {
+            setAuthError("Enter a valid 10-digit mobile number.")
+            return
+        }
+        if (password.length < 8) {
+            setAuthError("Use a strong password (at least 8 characters).")
+            return
+        }
+        viewModelScope.launch {
+            localInputs.update {
+                it.copy(authUi = it.authUi.copy(isLoading = true, errorMessage = null, statusNotice = null))
+            }
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    apiService.register(
+                        RegisterRequest(
+                            fullName = cleanName,
+                            email = cleanEmail,
+                            phone = cleanPhone,
+                            password = password
+                        )
+                    )
+                }
+                if (response.isSuccessful && response.body() != null) {
+                    val body = response.body()!!
+                    sessionStore.saveAuthenticatedSession(
+                        accessToken = body.accessToken,
+                        refreshToken = body.refreshToken,
+                        isVpsVerified = true,
+                        role = UserRole.fromApi(body.user.role),
+                        permissions = body.user.permissions.toSet(),
+                        email = body.user.email.ifBlank { cleanEmail },
+                        fullName = body.user.fullName.ifBlank { cleanName },
+                        phone = body.user.phone.ifBlank { "+91 $cleanPhone" },
+                        memberId = body.user.memberId,
+                        passToken = body.user.passToken,
+                        tier = body.user.tier,
+                        rewardPoints = body.user.rewardPoints
+                    )
+                    localInputs.update {
+                        it.copy(
+                            authUi = AuthUiState(isSheetOpen = false),
+                            snackbarMessage = "Account created & synced with muscletonik.com"
+                        )
+                    }
+                } else {
+                    val code = response.code()
+                    val msg = when (code) {
+                        409 -> "An account with this email or mobile already exists on muscletonik.com."
+                        404 -> "Backend endpoint /api/v1/auth/register is not mounted yet on muscletonik.com."
+                        else -> "Registration failed (HTTP $code)."
+                    }
+                    setAuthError(msg)
+                }
+            } catch (_: Exception) {
+                setAuthError("Unable to reach https://muscletonik.com/api/v1/auth/register.")
+            }
+        }
+    }
+
+    fun requestOtp(phone: String) {
+        val cleanPhone = phone.filter { it.isDigit() }
+        if (cleanPhone.length < 10) {
+            setAuthError("Enter a valid 10-digit Indian mobile number.")
+            return
+        }
+        viewModelScope.launch {
+            localInputs.update {
+                it.copy(authUi = it.authUi.copy(isLoading = true, errorMessage = null, statusNotice = null))
+            }
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    apiService.sendOtp(SendOtpRequest(phone = cleanPhone))
+                }
+                if (response.isSuccessful) {
+                    localInputs.update {
+                        it.copy(
+                            authUi = it.authUi.copy(
+                                isLoading = false,
+                                otpSentToPhone = cleanPhone,
+                                statusNotice = response.body()?.message?.ifBlank {
+                                    "OTP sent to +91 $cleanPhone via muscletonik.com"
+                                } ?: "OTP sent to +91 $cleanPhone"
+                            )
+                        )
+                    }
+                } else {
+                    setAuthError("OTP endpoint /api/v1/auth/otp/send returned HTTP ${response.code()}.")
+                }
+            } catch (_: Exception) {
+                setAuthError("Unable to reach https://muscletonik.com/api/v1/auth/otp/send.")
+            }
+        }
+    }
+
+    fun verifyOtp(phone: String, otp: String) {
+        val cleanOtp = otp.filter { it.isDigit() }
+        if (cleanOtp.length != 6) {
+            setAuthError("Enter the 6-digit OTP code.")
+            return
+        }
+        viewModelScope.launch {
+            localInputs.update {
+                it.copy(authUi = it.authUi.copy(isLoading = true, errorMessage = null))
+            }
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    apiService.verifyOtp(VerifyOtpRequest(phone = phone.filter { it.isDigit() }, otp = cleanOtp))
+                }
+                if (response.isSuccessful && response.body() != null) {
+                    val body = response.body()!!
+                    sessionStore.saveAuthenticatedSession(
+                        accessToken = body.accessToken,
+                        refreshToken = body.refreshToken,
+                        isVpsVerified = true,
+                        role = UserRole.fromApi(body.user.role),
+                        permissions = body.user.permissions.toSet(),
+                        email = body.user.email,
+                        fullName = body.user.fullName.ifBlank { "Muscle Tonik Member" },
+                        phone = body.user.phone.ifBlank { "+91 $phone" },
+                        memberId = body.user.memberId,
+                        passToken = body.user.passToken,
+                        tier = body.user.tier,
+                        rewardPoints = body.user.rewardPoints
+                    )
+                    localInputs.update {
+                        it.copy(
+                            authUi = AuthUiState(isSheetOpen = false),
+                            snackbarMessage = "OTP verified • Logged into muscletonik.com"
+                        )
+                    }
+                    syncOrdersFromVps()
+                } else {
+                    setAuthError("Invalid or expired OTP (HTTP ${response.code()}).")
+                }
+            } catch (_: Exception) {
+                setAuthError("Unable to reach /api/v1/auth/otp/verify on muscletonik.com.")
+            }
+        }
+    }
+
+    fun requestPasswordReset(identifier: String) {
+        val cleanId = identifier.trim()
+        if (cleanId.length < 4) {
+            setAuthError("Enter your registered email or mobile number.")
+            return
+        }
+        viewModelScope.launch {
+            localInputs.update {
+                it.copy(authUi = it.authUi.copy(isLoading = true, errorMessage = null, statusNotice = null))
+            }
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    apiService.forgotPassword(ForgotPasswordRequest(identifier = cleanId))
+                }
+                if (resp.isSuccessful) {
+                    localInputs.update {
+                        it.copy(
+                            authUi = it.authUi.copy(
+                                isLoading = false,
+                                statusNotice = resp.body()?.message?.ifBlank {
+                                    "Password reset instructions sent if an account exists."
+                                } ?: "Password reset instructions sent if an account exists."
+                            )
+                        )
+                    }
+                } else {
+                    setAuthError("Password reset endpoint /api/v1/auth/forgot-password returned HTTP ${resp.code()}.")
+                }
+            } catch (_: Exception) {
+                setAuthError("Unable to reach https://muscletonik.com/api/v1/auth/forgot-password.")
+            }
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { apiService.logout() }
+            } catch (_: Exception) {
+                // Always complete local secure sign-out even if network is offline
+            }
+            sessionStore.signOut()
+            localInputs.update { it.copy(isAdminModeOpen = false) }
+            showMessage("Signed out securely")
+        }
+    }
+
+    private fun setAuthError(message: String) {
+        localInputs.update {
+            it.copy(authUi = it.authUi.copy(isLoading = false, errorMessage = message))
+        }
+    }
+
+    fun updateDeliveryPincode(rawPin: String) {
+        val digits = rawPin.filter { it.isDigit() }.take(6)
+        viewModelScope.launch {
+            sessionStore.updatePincode(digits)
+        }
+    }
+
+    // Server-side coupon validation (never applies an unverified discount)
+    fun validateCoupon(rawCode: String) {
+        val code = rawCode.trim().uppercase()
+        if (code.isEmpty()) {
+            localInputs.update { it.copy(couponState = CouponValidationState()) }
+            return
+        }
+        val subtotal = uiState.value.cartSubtotalInr
+        viewModelScope.launch {
+            localInputs.update {
+                it.copy(couponState = CouponValidationState(code = code, isValidating = true))
+            }
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    apiService.validateCoupon(CouponValidateRequest(code = code, subtotalInr = subtotal))
+                }
+                val body = resp.body()
+                if (resp.isSuccessful && body != null && body.valid) {
+                    localInputs.update {
+                        it.copy(
+                            couponState = CouponValidationState(
+                                code = body.code.ifBlank { code },
+                                discountInr = body.discountInr.coerceAtLeast(0),
+                                isValidating = false,
+                                isServerVerified = true,
+                                message = body.message.ifBlank { "Coupon $code verified by muscletonik.com!" }
+                            ),
+                            snackbarMessage = "Coupon $code verified"
+                        )
+                    }
+                } else {
+                    val reason = when {
+                        body?.message?.isNotBlank() == true -> body.message
+                        resp.code() == 404 -> "Coupon validation endpoint /api/v1/coupons/validate is not active on the server yet."
+                        else -> "Coupon $code is not eligible for this order (HTTP ${resp.code()})."
+                    }
+                    localInputs.update {
+                        it.copy(
+                            couponState = CouponValidationState(
+                                code = null,
+                                discountInr = 0,
+                                isValidating = false,
+                                isServerVerified = false,
+                                message = reason
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                localInputs.update {
+                    it.copy(
+                        couponState = CouponValidationState(
+                            code = null,
+                            discountInr = 0,
+                            isValidating = false,
+                            isServerVerified = false,
+                            message = "Could not reach muscletonik.com to verify $code. Discounts require live server validation."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearCoupon() {
+        localInputs.update { it.copy(couponState = CouponValidationState()) }
+    }
+
+    fun syncOrdersFromVps() {
+        viewModelScope.launch {
+            try {
+                val resp = withContext(Dispatchers.IO) { apiService.getOrders() }
+                val list = resp.body()
+                if (resp.isSuccessful && !list.isNullOrEmpty()) {
+                    val latest = list.first()
+                    localInputs.update {
+                        it.copy(
+                            trackedOrder = TrackedOrderStatus(
+                                orderNumber = latest.orderNumber,
+                                statusLabel = latest.status,
+                                currentStep = latest.stepIndex.coerceIn(0, 3),
+                                estimatedDelivery = latest.estimatedDelivery,
+                                detailNote = latest.courierNote,
+                                courierName = latest.courierName,
+                                trackingNumber = latest.trackingNumber,
+                                updatedAtLabel = latest.updatedAt,
+                                sourceLabel = "Synced live from muscletonik.com"
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                // Local orders remain available
+            }
+        }
+    }
+
+    fun trackOrderById(rawOrderId: String) {
+        val orderNum = rawOrderId.trim().uppercase()
+        if (orderNum.length < 4) {
+            showMessage("Enter a valid Order ID (e.g. MT-123456)")
+            return
+        }
+        viewModelScope.launch {
+            localInputs.update { it.copy(isTrackingLoading = true) }
+            val remoteTrack = try {
+                val resp = withContext(Dispatchers.IO) {
+                    apiService.trackOrder(orderNum)
+                }
+                if (resp.isSuccessful && resp.body() != null) {
+                    val b = resp.body()!!
+                    TrackedOrderStatus(
+                        orderNumber = b.orderNumber,
+                        statusLabel = b.status,
+                        currentStep = b.stepIndex.coerceIn(0, 3),
+                        estimatedDelivery = b.estimatedDelivery,
+                        detailNote = b.courierNote,
+                        courierName = b.courierName,
+                        trackingNumber = b.trackingNumber,
+                        updatedAtLabel = b.updatedAt,
+                        sourceLabel = "Live from muscletonik.com API"
+                    )
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+
+            if (remoteTrack != null) {
+                localInputs.update {
+                    it.copy(isTrackingLoading = false, trackedOrder = remoteTrack)
+                }
+                return@launch
+            }
+
+            val localMatch = uiState.value.orders.firstOrNull {
+                it.orderNumber.equals(orderNum, ignoreCase = true)
+            }
+            if (localMatch != null) {
+                localInputs.update {
+                    it.copy(
+                        isTrackingLoading = false,
+                        trackedOrder = TrackedOrderStatus(
+                            orderNumber = localMatch.orderNumber,
+                            statusLabel = localMatch.status,
+                            currentStep = 0,
+                            estimatedDelivery = "Awaiting live courier scan",
+                            detailNote = "${localMatch.paymentMethod} • ${localMatch.deliveryCity}",
+                            sourceLabel = "Cached Order Record"
+                        )
+                    )
+                }
+            } else {
+                localInputs.update {
+                    it.copy(
+                        isTrackingLoading = false,
+                        trackedOrder = null,
+                        snackbarMessage = "Order $orderNum not found on muscletonik.com or locally."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Authenticity Seal Verification — strictly backend-authoritative.
+     * Never displays a fake verified badge without a real backend confirmation.
+     */
+    suspend fun verifyBatchSeal(rawCode: String): SealVerificationResult {
+        val code = rawCode.trim().uppercase()
+        if (code.length < 4) {
+            return SealVerificationResult(
+                isAuthentic = false,
+                batchCode = code,
+                message = "Enter a valid product batch or authenticity seal code (4+ characters)."
+            )
+        }
+        return try {
+            val resp = withContext(Dispatchers.IO) {
+                apiService.verifySeal(SealVerifyRequest(batchCode = code))
+            }
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                SealVerificationResult(
+                    isAuthentic = body.authentic,
+                    batchCode = code,
+                    productName = body.productName,
+                    batchDetails = body.batchInfo,
+                    verifiedAt = body.verifiedAt,
+                    message = body.message.ifBlank {
+                        if (body.authentic) "Verified authentic by muscletonik.com."
+                        else "This code could not be verified in the Muscle Tonik registry."
+                    }
+                )
+            } else {
+                SealVerificationResult(
+                    isAuthentic = false,
+                    isServerError = true,
+                    batchCode = code,
+                    message = if (resp.code() == 404) {
+                        "Live seal verification route /api/v1/verify-seal is not mounted on muscletonik.com yet. Status cannot be verified offline."
+                    } else {
+                        "Verification service returned HTTP ${resp.code()}. Please retry shortly."
+                    }
+                )
+            }
+        } catch (_: Exception) {
+            SealVerificationResult(
+                isAuthentic = false,
+                isServerError = true,
+                batchCode = code,
+                message = "Unable to connect to https://muscletonik.com/api/v1/verify-seal. Authenticity status is only shown after live server verification."
+            )
+        }
+    }
+
+    fun addToCart(
+        product: Product,
+        variant: String = product.defaultFlavor,
+        quantity: Int = 1,
+        openCartCheckout: Boolean = false
+    ) {
+        viewModelScope.launch {
+            repository.addToCart(product.id, variant, quantity)
+            localInputs.update {
+                it.copy(
+                    currentTab = if (openCartCheckout) AppTab.CART else it.currentTab,
+                    selectedProductId = if (openCartCheckout) null else it.selectedProductId,
+                    openCheckoutStep = if (openCartCheckout) true else it.openCheckoutStep,
+                    couponState = CouponValidationState(),
+                    snackbarMessage = if (openCartCheckout) {
+                        "Ready to checkout ${product.name}"
+                    } else {
+                        "${product.name} added to cart"
+                    }
+                )
+            }
+        }
+    }
+
+    fun updateCartQuantity(key: String, newQty: Int) {
+        viewModelScope.launch {
+            repository.updateCartQuantity(key, newQty)
+            localInputs.update { it.copy(couponState = CouponValidationState()) }
+        }
+    }
+
+    fun removeCartItem(key: String) {
+        viewModelScope.launch {
+            repository.removeCartItem(key)
+            localInputs.update { it.copy(couponState = CouponValidationState()) }
+        }
+    }
+
+    fun toggleFavorite(productId: String) {
+        val isFav = productId in uiState.value.favoriteIds
+        viewModelScope.launch {
+            repository.toggleFavorite(productId, isFav)
+            showMessage(if (isFav) "Removed from wishlist" else "Saved to wishlist")
+        }
+    }
+
+    fun toggleIntakeSlot(slotId: String) {
+        val currentlyCompleted = slotId in uiState.value.completedIntakeSlotIds
+        viewModelScope.launch {
+            repository.setIntakeCompleted(slotId, !currentlyCompleted)
+        }
+    }
+
+    fun selectPaymentMethod(method: String) {
+        if (method == "Cash on Delivery" && !uiState.value.pincodeCheck.isPunjabCodEligible) {
+            showMessage("Preliminary check: COD is available for Punjab PIN codes (140xxx–160xxx). Backend confirms final eligibility.")
+            return
+        }
+        localInputs.update { it.copy(selectedPaymentMethod = method) }
+    }
+
+    fun placeOrder(form: CheckoutFormInput) {
+        val snapshot = uiState.value
+        if (snapshot.isPlacingOrder || snapshot.cartLines.isEmpty()) return
+
+        val cleanName = form.fullName.trim()
+        val cleanPhone = form.phone.filter { it.isDigit() }
+        val cleanEmail = form.email.trim()
+        val cleanAddress = form.addressLine.trim()
+        val cleanCity = form.city.trim()
+        val cleanState = form.state.trim()
+        val pinCheck = PincodeValidator.evaluate(form.pincode)
+
+        if (cleanName.length < 2) {
+            showMessage("Enter recipient full name")
+            return
+        }
+        if (cleanPhone.length < 10) {
+            showMessage("Enter a valid 10-digit mobile number")
+            return
+        }
+        if (cleanAddress.length < 5 || cleanCity.length < 2) {
+            showMessage("Enter your complete shipping address and city")
+            return
+        }
+        if (!pinCheck.isValid) {
+            showMessage("Enter a valid 6-digit Indian PIN code")
+            return
+        }
+
+        val idempotencyKey = UUID.randomUUID().toString()
+        val summary = snapshot.cartLines.joinToString(", ") { line ->
+            "${line.entity.quantity}x ${line.product.name} (${line.entity.flavor})"
+        }
+        val orderItems = snapshot.cartLines.map { line ->
+            RemoteOrderItemDto(
+                productId = line.product.id,
+                variant = line.entity.flavor,
+                quantity = line.entity.quantity
+            )
+        }
+
+        viewModelScope.launch {
+            localInputs.update { it.copy(isPlacingOrder = true) }
+            sessionStore.updateProfile(
+                fullName = cleanName,
+                phone = cleanPhone,
+                email = cleanEmail,
+                addressLine = cleanAddress,
+                city = cleanCity,
+                state = cleanState.ifBlank { "Punjab" },
+                pincode = pinCheck.pincode
+            )
+
+            try {
+                val resp = withContext(Dispatchers.IO) {
+                    apiService.createOrder(
+                        idempotencyKey = idempotencyKey,
+                        request = RemoteOrderRequest(
+                            idempotencyKey = idempotencyKey,
+                            customerName = cleanName,
+                            customerPhone = cleanPhone,
+                            customerEmail = cleanEmail,
+                            items = orderItems,
+                            paymentMethod = snapshot.selectedPaymentMethod,
+                            deliveryAddress = cleanAddress,
+                            city = cleanCity,
+                            state = cleanState.ifBlank { "Punjab" },
+                            pincode = pinCheck.pincode,
+                            promoCode = if (snapshot.couponState.isServerVerified) snapshot.couponState.code else null
+                        )
+                    )
+                }
+                val body = resp.body()
+                if (resp.isSuccessful && body != null) {
+                    val authoritativeTotal = body.totalInr ?: snapshot.cartGrandTotalInr
+                    repository.placeOrder(
+                        OrderEntity(
+                            orderNumber = body.orderNumber,
+                            itemsSummary = body.itemsSummary ?: summary,
+                            itemCount = snapshot.cartItemCount,
+                            totalInr = authoritativeTotal,
+                            paymentMethod = body.paymentMethod ?: snapshot.selectedPaymentMethod,
+                            status = body.status.ifBlank { "Order Placed" },
+                            deliveryCity = body.deliveryCity ?: "$cleanCity (${pinCheck.pincode})"
+                        )
+                    )
+                    localInputs.update {
+                        it.copy(
+                            isPlacingOrder = false,
+                            openCheckoutStep = false,
+                            couponState = CouponValidationState(),
+                            trackedOrder = TrackedOrderStatus(
+                                orderNumber = body.orderNumber,
+                                statusLabel = body.status.ifBlank { "Order Placed" },
+                                currentStep = body.stepIndex.coerceIn(0, 3),
+                                estimatedDelivery = body.estimatedDelivery.ifBlank { pinCheck.etaLabel },
+                                detailNote = body.courierNote,
+                                courierName = body.courierName,
+                                trackingNumber = body.trackingNumber,
+                                updatedAtLabel = body.updatedAt,
+                                sourceLabel = "Confirmed by muscletonik.com VPS"
+                            ),
+                            snackbarMessage = "Order ${body.orderNumber} confirmed by muscletonik.com!"
+                        )
+                    }
+                } else {
+                    localInputs.update {
+                        it.copy(
+                            isPlacingOrder = false,
+                            snackbarMessage = if (resp.code() == 404) {
+                                "Order submission route /api/v1/orders is not mounted on muscletonik.com yet. Your cart has been preserved."
+                            } else {
+                                "Could not place order (HTTP ${resp.code()}). Please verify details and retry."
+                            }
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                localInputs.update {
+                    it.copy(
+                        isPlacingOrder = false,
+                        snackbarMessage = "Could not reach https://muscletonik.com/api/v1/orders. Your cart is safely saved — retry when backend API is live."
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshMemberPass() {
+        viewModelScope.launch {
+            var tokenUpdated = false
+            if (uiState.value.memberProfile.isSignedIn) {
+                try {
+                    val resp = withContext(Dispatchers.IO) { apiService.getMemberPass() }
+                    val token = resp.body()?.passToken
+                    if (resp.isSuccessful && !token.isNullOrBlank()) {
+                        sessionStore.savePassToken(token)
+                        tokenUpdated = true
+                    }
+                } catch (_: Exception) {
+                    // Preserve existing opaque token if offline
+                }
+            }
+            localInputs.update {
+                it.copy(
+                    passRemainingSeconds = 9 * 3600 + 59 * 60 + 59,
+                    passSeedNonce = it.passSeedNonce + 1,
+                    snackbarMessage = if (tokenUpdated) {
+                        "Member pass token refreshed from muscletonik.com"
+                    } else if (!uiState.value.memberProfile.isSignedIn) {
+                        "Sign in to sync your live backend QR pass token"
+                    } else {
+                        "Pass timer refreshed"
+                    }
+                )
+            }
+        }
+    }
+
+    fun updateMemberProfile(
+        fullName: String,
+        phone: String,
+        email: String,
+        addressLine: String,
+        city: String,
+        state: String,
+        pincode: String
+    ) {
+        val current = uiState.value.memberProfile
+        val cleanName = fullName.trim().ifEmpty { current.fullName }
+        val cleanPhone = phone.trim().ifEmpty { current.phone }
+        val cleanEmail = email.trim().ifEmpty { current.email }
+        val cleanAddr = addressLine.trim().ifEmpty { current.addressLine }
+        val cleanCity = city.trim().ifEmpty { current.city }
+        val cleanState = state.trim().ifEmpty { current.state }
+        val cleanPin = pincode.filter { it.isDigit() }.take(6).ifEmpty { current.pincode }
+
+        viewModelScope.launch {
+            sessionStore.updateProfile(
+                fullName = cleanName,
+                phone = cleanPhone,
+                email = cleanEmail,
+                addressLine = cleanAddr,
+                city = cleanCity,
+                state = cleanState,
+                pincode = cleanPin
+            )
+            var remoteSynced = false
+            if (current.isSignedIn) {
+                try {
+                    val profileResp = withContext(Dispatchers.IO) {
+                        apiService.updateProfile(
+                            UpdateProfileRequest(fullName = cleanName, email = cleanEmail, phone = cleanPhone)
+                        )
+                    }
+                    val addrResp = if (cleanAddr.isNotBlank()) {
+                        withContext(Dispatchers.IO) {
+                            apiService.addAddress(
+                                AddressDto(
+                                    fullName = cleanName,
+                                    phone = cleanPhone,
+                                    addressLine = cleanAddr,
+                                    city = cleanCity,
+                                    state = cleanState,
+                                    pincode = cleanPin,
+                                    isDefault = true
+                                )
+                            )
+                        }
+                    } else null
+                    remoteSynced = profileResp.isSuccessful || addrResp?.isSuccessful == true
+                } catch (_: Exception) {
+                    remoteSynced = false
+                }
+            }
+            showMessage(
+                if (remoteSynced) "Profile & address synced with muscletonik.com"
+                else "Saved address & member details updated"
+            )
+        }
+    }
+
+    fun showMessage(message: String) {
+        localInputs.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun clearSnackbar() {
+        localInputs.update { it.copy(snackbarMessage = null) }
+    }
+}

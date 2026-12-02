@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Muscle Tonik</string>
+    <string name="brand_tagline">FUEL YOUR FITNESS. OWN YOUR JOURNEY.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_wishlist">Wishlist</string>
+    <string name="nav_cart">Cart</string>
+    <string name="nav_alerts">Alerts</string>
+    <string name="nav_muscle">Muscle</string>
+
+    <string name="section_special_offers">SPECIAL FITNESS OFFERS</string>
+    <string name="section_special_offers_sub">Big savings. Better performance.</string>
+    <string name="section_trending">TRENDING RIGHT NOW</string>
+    <string name="section_goals">SHOP BY FITNESS GOALS</string>
+    <string name="section_categories">EXPLORE CATEGORIES</string>
+    <string name="section_trust_title">YOUR FITNESS. YOUR TRUST.</string>
+    <string name="view_all_products">View all products</string>
+    <string name="catalog_search_hint">Search whey, creatine, brands, goals...</string>
+    <string name="catalog_empty_title">No supplements match your filter</string>
+    <string name="catalog_empty_subtitle">Try clearing your search or adjusting category and price filters.</string>
+    <string name="catalog_reset_filters">Reset filters</string>
+
+    <string name="pass_title">QR Member Pass</string>
+    <string name="pass_active_label">Pass active</string>
+    <string name="pass_scan_hint">Present at Muscle Tonik Jalandhar Hub</string>
+    <string name="pass_verify_batch">Verify Authenticity Seal</string>
+
+    <string name="bag_title">Cart &amp; Orders</string>
+    <string name="bag_empty_title">Your cart is empty</string>
+    <string name="bag_empty_subtitle">Add whey protein, creatine, or fitness stacks to start checkout.</string>
+    <string name="bag_explore_cta">Continue Shopping</string>
+    <string name="bag_place_order">Confirm Order</string>
+    <string name="bag_promo_hint">Enter coupon (e.g. TONIK10)</string>
+    <string name="bag_apply">Validate</string>
+
+    <string name="profile_title">Muscle Hub</string>
+    <string name="profile_store_title">Muscle Tonik Flagship Hub</string>
+    <string name="profile_store_address">Garden Colony &amp; Radio Colony, Jalandhar, Punjab</string>
+    <string name="profile_cod_note">Authentic Importer Seals • Secure Payments • Order Tracking</string>
+
+    <string name="cd_menu">Open navigation menu</string>
+    <string name="cd_search">Search supplements</string>
+    <string name="cd_notifications">Open notifications</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_filter">Open supplement filters</string>
+    <string name="cd_share_pass">Share member pass</string>
+    <string name="cd_refresh_pass">Refresh QR pass</string>
+    <string name="cd_favorite">Toggle wishlist</string>
+    <string name="cd_add_quantity">Increase quantity</string>
+    <string name="cd_remove_quantity">Decrease quantity</string>
+</resources>

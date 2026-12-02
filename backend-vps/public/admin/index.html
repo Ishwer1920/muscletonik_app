@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Muscle Tonik Admin — Central Command</title>
+  <style>
+    :root {
+      --bg: #101010; --card: #191919; --border: #2c2c30;
+      --lime: #C8FF38; --text: #FFFFFF; --muted: #A6A6A6;
+      --danger: #FF6B2B; --ok: #29D17D;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 10; }
+    .brand { font-weight: 900; letter-spacing: 1px; color: var(--lime); }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #232a12; color: var(--lime); border: 1px solid rgba(200,255,56,.4); }
+    .shell { max-width: 1240px; margin: 0 auto; padding: 20px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+    .tab-btn { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 10px 14px; border-radius: 10px; font-weight: 700; cursor: pointer; }
+    .tab-btn.active { background: var(--lime); color: #0b0b0b; border-color: var(--lime); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px; margin-bottom: 16px; }
+    .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+    .kpi-val { font-size: 26px; font-weight: 900; color: var(--lime); margin-top: 6px; }
+    input, select, textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; font-size: 14px; }
+    button.primary { background: var(--lime); color: #0a0a0a; border: none; border-radius: 10px; padding: 10px 16px; font-weight: 900; cursor: pointer; }
+    button.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
+    .hidden { display: none; }
+    .status { padding: 10px 14px; border-radius: 10px; margin-bottom: 16px; font-size: 14px; border: 1px solid var(--lime); background: rgba(200,255,56,.12); color: var(--lime); }
+    .login-box { max-width: 420px; margin: 72px auto; }
+    canvas { width: 100%; height: 180px; display: block; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <span class="brand">MUSCLE TONIK</span>
+      <span style="color:var(--muted);font-size:13px;margin-left:8px;">Central Web Admin</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <span id="roleBadge" class="badge hidden">ADMIN</span>
+      <button id="logoutBtn" class="ghost hidden">Logout</button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div id="statusBar" class="status hidden"></div>
+
+    <!-- Secure Server-Verified Admin Sign-In (Bearer token kept strictly in JS memory) -->
+    <section id="loginView" class="card login-box">
+      <h2 style="margin-top:0;">Administrator Sign In</h2>
+      <p style="color:var(--muted);font-size:13px;">Sign in with your centralized Muscle Tonik administrator account. Roles &amp; permissions are enforced by the Hostinger VPS backend.</p>
+      <form id="loginForm">
+        <input id="loginIdentifier" type="text" placeholder="Admin email or mobile" required autocomplete="username" />
+        <input id="loginPassword" type="password" placeholder="Password" required autocomplete="current-password" />
+        <button class="primary" type="submit" style="width:100%;">Verify &amp; Enter Dashboard</button>
+      </form>
+    </section>
+
+    <section id="adminApp" class="hidden">
+      <nav class="tabs" id="tabNav">
+        <button class="tab-btn active" data-tab="overview">Dashboard</button>
+        <button class="tab-btn" data-tab="products">Products &amp; Inventory</button>
+        <button class="tab-btn" data-tab="orders">Orders</button>
+        <button class="tab-btn" data-tab="marketing">Categories &amp; Banners</button>
+        <button class="tab-btn" data-tab="coupons">Coupons &amp; Batches</button>
+        <button class="tab-btn" data-tab="customers">Customers &amp; Alerts</button>
+        <button class="tab-btn" data-tab="settings">Settings &amp; Audit</button>
+      </nav>
+
+      <div id="tab-overview" class="tab-panel">
+        <div class="grid" id="kpiGrid"></div>
+        <div class="card">
+          <h3 style="margin-top:0;">7-Day Revenue Chart</h3>
+          <canvas id="salesCanvas" width="900" height="180"></canvas>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">Recent Transactions</h3>
+          <div style="overflow-x:auto;"><table id="txTable"></table></div>
+        </div>
+      </div>
+
+      <div id="tab-products" class="tab-panel hidden">
+        <div class="card">
+          <h3 style="margin-top:0;">Add Product to Central Database</h3>
+          <form id="productForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+            <input name="name" placeholder="Product Name" required />
+            <input name="brand" placeholder="Brand" required />
+            <input name="category" placeholder="Category (e.g. WHEY_PROTEIN)" value="WHEY_PROTEIN" required />
+            <input name="price_inr" type="number" min="1" placeholder="Price ₹" required />
+            <input name="mrp_inr" type="number" min="1" placeholder="MRP ₹" required />
+            <input name="stock_quantity" type="number" min="0" placeholder="Stock Qty" value="25" required />
+            <input name="weight_label" placeholder="Weight (e.g. 1 kg)" />
+            <button class="primary" type="submit">Create &amp; Sync Everywhere</button>
+          </form>
+        </div>
+        <div class="card" style="overflow-x:auto;"><table id="productsTable"></table></div>
+      </div>
+
+      <div id="tab-orders" class="tab-panel hidden">
+        <div class="card" style="overflow-x:auto;"><table id="ordersTable"></table></div>
+      </div>
+
+      <div id="tab-marketing" class="tab-panel hidden">
+        <div class="card">
+          <h3 style="margin-top:0;">Publish Live Promotional Banner (Website + Android)</h3>
+          <form id="bannerForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+            <input name="eyebrow" placeholder="Eyebrow (e.g. FLASH DROP)" value="FLASH OFFER" />
+            <input name="headline" placeholder="Headline" required />
+            <input name="price_highlight" placeholder="Price Highlight (e.g. ₹599)" />
+            <input name="cta_label" placeholder="CTA Label" value="Shop Now" />
+            <button class="primary" type="submit">Publish Live Banner</button>
+          </form>
+        </div>
+        <div class="card" style="overflow-x:auto;"><table id="bannersTable"></table></div>
+      </div>
+
+      <div id="tab-coupons" class="tab-panel hidden">
+        <div class="grid">
+          <div class="card">
+            <h3 style="margin-top:0;">Create Coupon</h3>
+            <form id="couponForm">
+              <input name="code" placeholder="Code (e.g. TONIK15)" required />
+              <select name="discount_type"><option value="PERCENT">Percent (%)</option><option value="FLAT">Flat (₹)</option></select>
+              <input name="discount_value" type="number" min="1" placeholder="Discount Value" required />
+              <input name="min_order_inr" type="number" min="0" placeholder="Min Order ₹" value="999" />
+              <button class="primary" type="submit">Activate Coupon</button>
+            </form>
+          </div>
+          <div class="card">
+            <h3 style="margin-top:0;">Register Authenticity Batch</h3>
+            <form id="batchForm">
+              <input name="batch_code" placeholder="Batch Code (e.g. MT-G4E-2026)" required />
+              <input name="product_name" placeholder="Product Name" required />
+              <input name="importer_name" placeholder="Official Importer Name" value="Muscle Tonik Importer" />
+              <button class="primary" type="submit">Register Batch</button>
+            </form>
+          </div>
+        </div>
+        <div class="card" style="overflow-x:auto;"><table id="couponsTable"></table></div>
+      </div>
+
+      <div id="tab-customers" class="tab-panel hidden">
+        <div class="card">
+          <h3 style="margin-top:0;">Broadcast Customer Notification</h3>
+          <form id="broadcastForm">
+            <input name="title" placeholder="Notification Title" required />
+            <input name="body" placeholder="Notification Message" required />
+            <button class="primary" type="submit">Send Alert</button>
+          </form>
+        </div>
+        <div class="card" style="overflow-x:auto;"><table id="customersTable"></table></div>
+      </div>
+
+      <div id="tab-settings" class="tab-panel hidden">
+        <div class="card">
+          <h3 style="margin-top:0;">Admin Audit Log</h3>
+          <div style="overflow-x:auto;"><table id="auditTable"></table></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+      const API = '/api/v1';
+      let memoryToken = null; // Strictly in JS memory (never localStorage)
+
+      function notify(msg) {
+        const bar = document.getElementById('statusBar');
+        bar.textContent = msg;
+        bar.classList.remove('hidden');
+      }
+
+      async function apiFetch(path, opts = {}) {
+        const headers = {
+          'Accept': 'application/json',
+          'X-Requested-With': 'MuscleTonikAdmin',
+          ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(memoryToken ? { 'Authorization': `Bearer ${memoryToken}` } : {})
+        };
+        const res = await fetch(API + path, { ...opts, headers });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        return data;
+      }
+
+      function buildTable(tableId, columns, rows) {
+        const tbl = document.getElementById(tableId);
+        tbl.textContent = '';
+        const thead = document.createElement('thead');
+        const hr = document.createElement('tr');
+        columns.forEach((c) => {
+          const th = document.createElement('th');
+          th.textContent = c.label;
+          hr.appendChild(th);
+        });
+        thead.appendChild(hr);
+        tbl.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        rows.forEach((row) => {
+          const tr = document.createElement('tr');
+          columns.forEach((c) => {
+            const td = document.createElement('td');
+            if (typeof c.render === 'function') td.appendChild(c.render(row));
+            else td.textContent = String(row[c.key] ?? '');
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+        tbl.appendChild(tbody);
+      }
+
+      function drawSalesChart(points) {
+        const canvas = document.getElementById('salesCanvas');
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (!points || !points.length) return;
+        const max = Math.max(1, ...points.map((p) => Number(p.revenue_inr || 0)));
+        const pad = 28;
+        const gap = 18;
+        const barW = (canvas.width - pad * 2 - gap * (points.length - 1)) / points.length;
+        points.forEach((p, idx) => {
+          const h = Math.max(6, (Number(p.revenue_inr || 0) / max) * (canvas.height - 54));
+          const x = pad + idx * (barW + gap);
+          const y = canvas.height - 26 - h;
+          ctx.fillStyle = '#C8FF38';
+          ctx.fillRect(x, y, barW, h);
+          ctx.fillStyle = '#A6A6A6';
+          ctx.font = '12px Inter, sans-serif';
+          ctx.fillText(String(p.day_label || ''), x + 4, canvas.height - 8);
+        });
+      }
+
+      async function loadAll() {
+        const [dash, prods, orders, banners, coupons, customers, logs] = await Promise.all([
+          apiFetch('/admin/dashboard'),
+          apiFetch('/admin/products'),
+          apiFetch('/admin/orders'),
+          apiFetch('/admin/banners'),
+          apiFetch('/admin/coupons'),
+          apiFetch('/admin/customers'),
+          apiFetch('/admin/audit-logs')
+        ]);
+
+        const kpiGrid = document.getElementById('kpiGrid');
+        kpiGrid.textContent = '';
+        [
+          ['Total Revenue', `₹${dash.total_revenue_inr || 0}`],
+          ['Today Sales', `₹${dash.today_sales_inr || 0}`],
+          ['Total Orders', dash.total_orders || 0],
+          ['Pending Orders', dash.pending_orders || 0],
+          ['Customers', dash.total_customers || 0],
+          ['Low Stock Items', dash.low_stock_products || 0]
+        ].forEach(([label, val]) => {
+          const card = document.createElement('div');
+          card.className = 'card';
+          const l = document.createElement('div'); l.className = 'kpi-label'; l.textContent = label;
+          const v = document.createElement('div'); v.className = 'kpi-val'; v.textContent = String(val);
+          card.append(l, v);
+          kpiGrid.appendChild(card);
+        });
+        drawSalesChart(dash.sales_chart || []);
+
+        buildTable('txTable', [
+          { label: 'Order #', key: 'order_number' },
+          { label: 'Customer', key: 'customer_name' },
+          { label: 'Total ₹', key: 'total_inr' },
+          { label: 'Payment', key: 'payment_status' },
+          { label: 'Status', key: 'order_status' }
+        ], dash.recent_transactions || []);
+
+        buildTable('productsTable', [
+          { label: 'ID', key: 'id' },
+          { label: 'Product', key: 'name' },
+          { label: 'Brand', key: 'brand' },
+          { label: 'Price ₹', key: 'price_inr' },
+          { label: 'Stock', key: 'stock_quantity' },
+          {
+            label: 'Quick Price/Stock',
+            render: (p) => {
+              const btn = document.createElement('button');
+              btn.className = 'ghost';
+              btn.textContent = '+5 Stock';
+              btn.onclick = async () => {
+                await apiFetch(`/admin/inventory/${encodeURIComponent(p.id)}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ stock_quantity: Number(p.stock_quantity || 0) + 5 })
+                });
+                notify(`Updated stock for ${p.name}`);
+                loadAll();
+              };
+              return btn;
+            }
+          }
+        ], prods);
+
+        buildTable('ordersTable', [
+          { label: 'Order #', key: 'order_number' },
+          { label: 'Customer', key: 'customer_name' },
+          { label: 'Total ₹', key: 'total_inr' },
+          { label: 'Status', key: 'status' },
+          {
+            label: 'Advance Status',
+            render: (o) => {
+              const sel = document.createElement('select');
+              ['CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'].forEach((st) => {
+                const opt = document.createElement('option');
+                opt.value = st; opt.textContent = st;
+                if (o.status === st) opt.selected = true;
+                sel.appendChild(opt);
+              });
+              sel.onchange = async () => {
+                await apiFetch(`/admin/orders/${encodeURIComponent(o.order_number)}/status`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ status: sel.value })
+                });
+                notify(`Order ${o.order_number} -> ${sel.value}`);
+                loadAll();
+              };
+              return sel;
+            }
+          }
+        ], orders);
+
+        buildTable('bannersTable', [
+          { label: 'Eyebrow', key: 'eyebrow' },
+          { label: 'Headline', key: 'headline' },
+          { label: 'Highlight', key: 'price_highlight' },
+          { label: 'Active', key: 'active' }
+        ], banners);
+
+        buildTable('couponsTable', [
+          { label: 'Code', key: 'code' },
+          { label: 'Type', key: 'discount_type' },
+          { label: 'Value', key: 'discount_value' },
+          { label: 'Min ₹', key: 'min_order_inr' },
+          { label: 'Active', key: 'active' }
+        ], coupons);
+
+        buildTable('customersTable', [
+          { label: 'Name', key: 'full_name' },
+          { label: 'Email', key: 'email' },
+          { label: 'Phone', key: 'phone' },
+          { label: 'Orders', key: 'orders_count' },
+          { label: 'Spent ₹', key: 'total_spent_inr' }
+        ], customers);
+
+        buildTable('auditTable', [
+          { label: 'Time', key: 'created_at' },
+          { label: 'Actor', key: 'actor_email' },
+          { label: 'Action', key: 'action' },
+          { label: 'Entity', key: 'entity_type' },
+          { label: 'Target ID', key: 'entity_id' }
+        ], logs);
+      }
+
+      document.getElementById('loginForm').onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          const auth = await apiFetch('/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({
+              identifier: document.getElementById('loginIdentifier').value,
+              password: document.getElementById('loginPassword').value
+            })
+          });
+          memoryToken = auth.access_token;
+          const verify = await apiFetch('/admin/session/verify');
+          document.getElementById('loginView').classList.add('hidden');
+          document.getElementById('adminApp').classList.remove('hidden');
+          document.getElementById('logoutBtn').classList.remove('hidden');
+          const badge = document.getElementById('roleBadge');
+          badge.textContent = verify.role;
+          badge.classList.remove('hidden');
+          notify(`Verified ${verify.role} session. Synced with central database.`);
+          await loadAll();
+        } catch (err) {
+          memoryToken = null;
+          notify(err.message);
+        }
+      };
+
+      document.getElementById('logoutBtn').onclick = async () => {
+        try { await apiFetch('/auth/logout', { method: 'POST' }); } catch (_e) {}
+        memoryToken = null;
+        document.getElementById('adminApp').classList.add('hidden');
+        document.getElementById('loginView').classList.remove('hidden');
+        document.getElementById('logoutBtn').classList.add('hidden');
+        document.getElementById('roleBadge').classList.add('hidden');
+        notify('Signed out securely.');
+      };
+
+      document.querySelectorAll('#tabNav .tab-btn').forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll('#tabNav .tab-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
+          document.getElementById(`tab-${btn.dataset.tab}`).classList.remove('hidden');
+        };
+      });
+
+      document.getElementById('productForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        await apiFetch('/admin/products', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: fd.get('name'), brand: fd.get('brand'), category: fd.get('category'),
+            price_inr: Number(fd.get('price_inr')), mrp_inr: Number(fd.get('mrp_inr')),
+            stock_quantity: Number(fd.get('stock_quantity')), weight_label: fd.get('weight_label')
+          })
+        });
+        e.target.reset();
+        notify('Product saved to central database and broadcast to website & Android.');
+        loadAll();
+      };
+
+      document.getElementById('bannerForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        await apiFetch('/admin/banners', {
+          method: 'POST',
+          body: JSON.stringify({
+            eyebrow: fd.get('eyebrow'), headline: fd.get('headline'),
+            price_highlight: fd.get('price_highlight'), cta_label: fd.get('cta_label'), active: true
+          })
+        });
+        e.target.reset();
+        notify('Promotional banner published everywhere without app update.');
+        loadAll();
+      };
+
+      document.getElementById('couponForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        await apiFetch('/admin/coupons', {
+          method: 'POST',
+          body: JSON.stringify({
+            code: fd.get('code'), discount_type: fd.get('discount_type'),
+            discount_value: Number(fd.get('discount_value')), min_order_inr: Number(fd.get('min_order_inr'))
+          })
+        });
+        e.target.reset();
+        notify('Coupon activated centrally.');
+        loadAll();
+      };
+
+      document.getElementById('batchForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        await apiFetch('/admin/authenticity-batches', {
+          method: 'POST',
+          body: JSON.stringify({
+            batch_code: fd.get('batch_code'), product_name: fd.get('product_name'), importer_name: fd.get('importer_name')
+          })
+        });
+        e.target.reset();
+        notify('Authenticity batch code registered.');
+      };
+
+      document.getElementById('broadcastForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        await apiFetch('/admin/notifications/broadcast', {
+          method: 'POST',
+          body: JSON.stringify({ title: fd.get('title'), body: fd.get('body'), category: 'OFFER' })
+        });
+        e.target.reset();
+        notify('Notification broadcast published.');
+      };
+    })();
+  </script>
+</body>
+</html>

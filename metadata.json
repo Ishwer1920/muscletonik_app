@@ -1,0 +1,6 @@
+{
+  "name": "Muscle Tonik",
+  "description": "Official-style sports nutrition and supplement storefront, goal-based stack finder, member QR pass, and refill planner for Muscle Tonik.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
