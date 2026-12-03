@@ -3,6 +3,7 @@ package com.example.network
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import okhttp3.MultipartBody
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -29,35 +30,66 @@ data class AdminSessionVerifyResponse(
 
 @JsonClass(generateAdapter = true)
 data class AdminDailySalesPoint(
-    @Json(name = "day_label") val dayLabel: String,
+    @Json(name = "day_label") val dayLabel: String = "",
+    @Json(name = "label") val labelAlt: String = "",
     @Json(name = "revenue_inr") val revenueInr: Int = 0,
+    @Json(name = "revenue") val revenueAlt: Double = 0.0,
     @Json(name = "orders_count") val ordersCount: Int = 0
-)
+) {
+    val resolvedDay: String get() = dayLabel.ifBlank { labelAlt }
+    val resolvedRevenue: Int get() = if (revenueInr > 0) revenueInr else revenueAlt.toInt()
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminTransactionDto(
-    @Json(name = "order_number") val orderNumber: String,
+    @Json(name = "order_number") val orderNumber: String = "",
+    @Json(name = "orderNumber") val orderNumberCamel: String = "",
     @Json(name = "customer_name") val customerName: String = "",
+    @Json(name = "customerName") val customerNameCamel: String = "",
     @Json(name = "total_inr") val totalInr: Int = 0,
+    @Json(name = "total") val totalAlt: Double = 0.0,
     @Json(name = "payment_status") val paymentStatus: String = "PENDING",
     @Json(name = "order_status") val orderStatus: String = "PENDING",
+    @Json(name = "status") val statusAlt: String = "",
     @Json(name = "created_at") val createdAt: String = ""
-)
+) {
+    val resolvedOrderNumber: String get() = orderNumber.ifBlank { orderNumberCamel }
+    val resolvedCustomerName: String get() = customerName.ifBlank { customerNameCamel }
+    val resolvedTotalInr: Int get() = if (totalInr > 0) totalInr else totalAlt.toInt()
+    val resolvedStatus: String get() = statusAlt.ifBlank { orderStatus }
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminDashboardResponse(
     @Json(name = "total_revenue_inr") val totalRevenueInr: Int = 0,
+    @Json(name = "totalRevenue") val totalRevenueCamel: Double = 0.0,
     @Json(name = "today_sales_inr") val todaySalesInr: Int = 0,
+    @Json(name = "todaySales") val todaySalesCamel: Double = 0.0,
     @Json(name = "total_orders") val totalOrders: Int = 0,
+    @Json(name = "totalOrders") val totalOrdersCamel: Int = 0,
     @Json(name = "pending_orders") val pendingOrders: Int = 0,
+    @Json(name = "pendingOrders") val pendingOrdersCamel: Int = 0,
     @Json(name = "delivered_orders") val deliveredOrders: Int = 0,
+    @Json(name = "deliveredOrders") val deliveredOrdersCamel: Int = 0,
     @Json(name = "cancelled_orders") val cancelledOrders: Int = 0,
     @Json(name = "total_customers") val totalCustomers: Int = 0,
+    @Json(name = "totalCustomers") val totalCustomersCamel: Int = 0,
     @Json(name = "total_products") val totalProducts: Int = 0,
+    @Json(name = "totalProducts") val totalProductsCamel: Int = 0,
     @Json(name = "low_stock_products") val lowStockProducts: Int = 0,
+    @Json(name = "lowStockProducts") val lowStockProductsCamel: Int = 0,
     @Json(name = "sales_chart") val salesChart: List<AdminDailySalesPoint> = emptyList(),
     @Json(name = "recent_transactions") val recentTransactions: List<AdminTransactionDto> = emptyList()
-)
+) {
+    val resolvedTotalRevenue: Int get() = if (totalRevenueInr > 0) totalRevenueInr else totalRevenueCamel.toInt()
+    val resolvedTodaySales: Int get() = if (todaySalesInr > 0) todaySalesInr else todaySalesCamel.toInt()
+    val resolvedTotalOrders: Int get() = if (totalOrders > 0) totalOrders else totalOrdersCamel
+    val resolvedPendingOrders: Int get() = if (pendingOrders > 0) pendingOrders else pendingOrdersCamel
+    val resolvedDeliveredOrders: Int get() = if (deliveredOrders > 0) deliveredOrders else deliveredOrdersCamel
+    val resolvedTotalCustomers: Int get() = if (totalCustomers > 0) totalCustomers else totalCustomersCamel
+    val resolvedTotalProducts: Int get() = if (totalProducts > 0) totalProducts else totalProductsCamel
+    val resolvedLowStock: Int get() = if (lowStockProducts > 0) lowStockProducts else lowStockProductsCamel
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminAnalyticsResponse(
@@ -66,31 +98,39 @@ data class AdminAnalyticsResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class AdminTaxonomyResponse(
+    @Json(name = "brands") val brands: List<RemoteLookupItemDto> = emptyList(),
+    @Json(name = "categories") val categories: List<RemoteLookupItemDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class AdminProductUpsertRequest(
     @Json(name = "name") val name: String,
     @Json(name = "brand") val brand: String,
     @Json(name = "category") val category: String,
-    @Json(name = "price_inr") val priceInr: Int,
-    @Json(name = "mrp_inr") val mrpInr: Int,
-    @Json(name = "stock_quantity") val stockQuantity: Int,
-    @Json(name = "weight_label") val weightLabel: String = "",
-    @Json(name = "description") val description: String = "",
-    @Json(name = "nutrition_info") val nutritionInfo: String = "",
-    @Json(name = "flavor_options") val flavorOptions: List<String> = emptyList(),
-    @Json(name = "size_options") val sizeOptions: List<String> = emptyList(),
-    @Json(name = "is_launching_offer") val isLaunchingOffer: Boolean = false,
-    @Json(name = "is_trending") val isTrending: Boolean = false,
-    @Json(name = "is_new") val isNew: Boolean = false,
-    @Json(name = "image_url") val imageUrl: String? = null
+    @Json(name = "price") val price: Double,
+    @Json(name = "oldPrice") val oldPrice: Double,
+    @Json(name = "stock") val stock: Int,
+    @Json(name = "weight") val weight: String = "",
+    @Json(name = "desc") val desc: String = "",
+    @Json(name = "status") val status: String = "active",
+    @Json(name = "hidden") val hidden: Boolean = false,
+    @Json(name = "featured") val featured: Boolean = false,
+    @Json(name = "deal") val deal: Boolean = false,
+    @Json(name = "newArrival") val newArrival: Boolean = true,
+    @Json(name = "images") val images: List<String> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
 data class AdminProductStatusRequest(
+    @Json(name = "status") val status: String,
+    @Json(name = "hidden") val hidden: Boolean,
     @Json(name = "active") val active: Boolean
 )
 
 @JsonClass(generateAdapter = true)
 data class AdminStockAdjustRequest(
+    @Json(name = "stock") val stock: Int,
     @Json(name = "stock_quantity") val stockQuantity: Int,
     @Json(name = "reason") val reason: String = "Mobile admin adjustment"
 )
@@ -98,38 +138,47 @@ data class AdminStockAdjustRequest(
 @JsonClass(generateAdapter = true)
 data class AdminImageUploadResponse(
     @Json(name = "image_url") val imageUrl: String = "",
-    @Json(name = "url") val url: String? = null,
+    @Json(name = "url") val url: String = "",
+    @Json(name = "path") val path: String = "",
     @Json(name = "message") val message: String = "Uploaded"
 ) {
-    val resolvedUrl: String get() = imageUrl.ifBlank { url.orEmpty() }
+    val resolvedUrl: String get() = imageUrl.ifBlank { url }.ifBlank { path }
 }
 
 @JsonClass(generateAdapter = true)
 data class AdminBannerUpsertRequest(
-    @Json(name = "eyebrow") val eyebrow: String,
-    @Json(name = "headline") val headline: String,
-    @Json(name = "price_highlight") val priceHighlight: String,
-    @Json(name = "subtitle") val subtitle: String,
-    @Json(name = "cta_label") val ctaLabel: String,
-    @Json(name = "badge_text") val badgeText: String = "",
-    @Json(name = "linked_product_id") val linkedProductId: String? = null,
-    @Json(name = "linked_category") val linkedCategory: String? = null,
-    @Json(name = "image_url") val imageUrl: String? = null,
-    @Json(name = "starts_at") val startsAt: String? = null,
-    @Json(name = "ends_at") val endsAt: String? = null,
+    @Json(name = "title") val title: String,
+    @Json(name = "subtitle") val subtitle: String = "",
+    @Json(name = "offerText") val offerText: String = "",
+    @Json(name = "ctaText") val ctaText: String = "Shop Now",
+    @Json(name = "ctaUrl") val ctaUrl: String = "",
+    @Json(name = "image") val image: String? = null,
+    @Json(name = "imageMobile") val imageMobile: String? = null,
     @Json(name = "active") val active: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
+data class AdminToggleRequest(
+    @Json(name = "active") val active: Boolean
+)
+
+@JsonClass(generateAdapter = true)
 data class AdminOrderDto(
-    @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "_id") val mongoId: String = "",
     @Json(name = "order_number") val orderNumber: String = "",
+    @Json(name = "orderNumber") val orderNumberCamel: String = "",
     @Json(name = "customer_name") val customerName: String = "",
+    @Json(name = "customerName") val customerNameCamel: String = "",
     @Json(name = "customer_phone") val customerPhone: String = "",
+    @Json(name = "customerPhone") val customerPhoneCamel: String = "",
     @Json(name = "items_summary") val itemsSummary: String = "",
     @Json(name = "total_inr") val totalInr: Int = 0,
+    @Json(name = "total") val totalAlt: Double = 0.0,
     @Json(name = "payment_method") val paymentMethod: String = "",
+    @Json(name = "paymentMethod") val paymentMethodCamel: String = "",
     @Json(name = "payment_status") val paymentStatus: String = "PENDING",
+    @Json(name = "paymentStatus") val paymentStatusCamel: String = "",
     @Json(name = "status") val status: String = "PENDING",
     @Json(name = "shipping_address") val shippingAddress: String = "",
     @Json(name = "pincode") val pincode: String = "",
@@ -137,7 +186,12 @@ data class AdminOrderDto(
     @Json(name = "tracking_number") val trackingNumber: String = "",
     @Json(name = "created_at") val createdAt: String = ""
 ) {
-    val resolvedId: String get() = id.ifBlank { orderNumber }
+    val resolvedId: String get() = id.ifBlank { mongoId }.ifBlank { resolvedOrderNumber }
+    val resolvedOrderNumber: String get() = orderNumber.ifBlank { orderNumberCamel }.ifBlank { resolvedId }
+    val resolvedCustomerName: String get() = customerName.ifBlank { customerNameCamel }
+    val resolvedCustomerPhone: String get() = customerPhone.ifBlank { customerPhoneCamel }
+    val resolvedTotalInr: Int get() = if (totalInr > 0) totalInr else totalAlt.toInt()
+    val resolvedPaymentStatus: String get() = paymentStatusCamel.ifBlank { paymentStatus }
 }
 
 @JsonClass(generateAdapter = true)
@@ -150,28 +204,34 @@ data class AdminOrderStatusUpdateRequest(
 
 @JsonClass(generateAdapter = true)
 data class AdminCustomerDto(
-    @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "_id") val mongoId: String = "",
     @Json(name = "full_name") val fullName: String = "",
+    @Json(name = "name") val name: String = "",
     @Json(name = "email") val email: String = "",
     @Json(name = "phone") val phone: String = "",
     @Json(name = "role") val role: String = "CUSTOMER",
     @Json(name = "orders_count") val ordersCount: Int = 0,
     @Json(name = "total_spent_inr") val totalSpentInr: Int = 0,
     @Json(name = "created_at") val createdAt: String = ""
-)
+) {
+    val resolvedId: String get() = id.ifBlank { mongoId }.ifBlank { email }
+    val resolvedName: String get() = fullName.ifBlank { name }.ifBlank { email }
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminCouponDto(
-    @Json(name = "id") val id: String = "",
-    @Json(name = "code") val code: String,
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "_id") val mongoId: String = "",
+    @Json(name = "code") val code: String = "",
     @Json(name = "discount_type") val discountType: String = "PERCENT",
     @Json(name = "discount_value") val discountValue: Int = 10,
     @Json(name = "min_order_inr") val minOrderInr: Int = 0,
-    @Json(name = "usage_limit") val usageLimit: Int? = null,
     @Json(name = "used_count") val usedCount: Int = 0,
-    @Json(name = "expires_at") val expiresAt: String? = null,
     @Json(name = "active") val active: Boolean = true
-)
+) {
+    val resolvedId: String get() = id.ifBlank { mongoId }.ifBlank { code }
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminCouponUpsertRequest(
@@ -179,26 +239,30 @@ data class AdminCouponUpsertRequest(
     @Json(name = "discount_type") val discountType: String,
     @Json(name = "discount_value") val discountValue: Int,
     @Json(name = "min_order_inr") val minOrderInr: Int = 0,
-    @Json(name = "usage_limit") val usageLimit: Int? = null,
-    @Json(name = "expires_at") val expiresAt: String? = null,
     @Json(name = "active") val active: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
 data class AdminAlertDto(
-    @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "_id") val mongoId: String = "",
     @Json(name = "title") val title: String = "",
     @Json(name = "body") val body: String = "",
+    @Json(name = "message") val messageAlt: String = "",
     @Json(name = "category") val category: String = "OFFER",
+    @Json(name = "active") val active: Boolean = true,
     @Json(name = "created_at") val createdAt: String = ""
-)
+) {
+    val resolvedId: String get() = id.ifBlank { mongoId }.ifBlank { title }
+    val resolvedBody: String get() = body.ifBlank { messageAlt }
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminBroadcastRequest(
     @Json(name = "title") val title: String,
     @Json(name = "body") val body: String,
     @Json(name = "category") val category: String = "OFFER",
-    @Json(name = "product_id") val productId: String? = null
+    @Json(name = "active") val active: Boolean = true
 )
 
 interface MuscleTonikAdminApiService {
@@ -212,8 +276,11 @@ interface MuscleTonikAdminApiService {
     @GET("admin/analytics")
     suspend fun getAnalytics(): Response<AdminAnalyticsResponse>
 
+    @GET("admin/taxonomy")
+    suspend fun getTaxonomy(): Response<AdminTaxonomyResponse>
+
     @GET("admin/products")
-    suspend fun getAdminProducts(@Query("search") search: String? = null): Response<List<RemoteProductDto>>
+    suspend fun getAdminProducts(@Query("search") search: String? = null): Response<ResponseBody>
 
     @POST("admin/products")
     suspend fun createProduct(@Body request: AdminProductUpsertRequest): Response<RemoteProductDto>
@@ -234,7 +301,7 @@ interface MuscleTonikAdminApiService {
     ): Response<RemoteProductDto>
 
     @GET("admin/inventory")
-    suspend fun getInventory(): Response<List<RemoteProductDto>>
+    suspend fun getInventory(): Response<ResponseBody>
 
     @POST("admin/inventory/{id}/stock")
     suspend fun adjustStock(
@@ -255,13 +322,19 @@ interface MuscleTonikAdminApiService {
     ): Response<AdminImageUploadResponse>
 
     @GET("admin/banners")
-    suspend fun getBanners(): Response<List<RemoteBannerDto>>
+    suspend fun getBanners(): Response<ResponseBody>
 
     @POST("admin/banners")
     suspend fun createBanner(@Body request: AdminBannerUpsertRequest): Response<RemoteBannerDto>
 
+    @PATCH("admin/banners/{id}")
+    suspend fun toggleBanner(
+        @Path("id") id: String,
+        @Body request: AdminToggleRequest
+    ): Response<RemoteBannerDto>
+
     @GET("orders/admin")
-    suspend fun getAdminOrders(@Query("status") status: String? = null): Response<List<AdminOrderDto>>
+    suspend fun getAdminOrders(@Query("status") status: String? = null): Response<ResponseBody>
 
     @PATCH("orders/admin/{id}")
     suspend fun updateOrderStatus(
@@ -270,17 +343,23 @@ interface MuscleTonikAdminApiService {
     ): Response<AdminOrderDto>
 
     @GET("admin/customers")
-    suspend fun getCustomers(@Query("search") search: String? = null): Response<List<AdminCustomerDto>>
+    suspend fun getCustomers(@Query("search") search: String? = null): Response<ResponseBody>
 
     @GET("admin/coupons")
-    suspend fun getCoupons(): Response<List<AdminCouponDto>>
+    suspend fun getCoupons(): Response<ResponseBody>
 
     @POST("admin/coupons")
     suspend fun createCoupon(@Body request: AdminCouponUpsertRequest): Response<AdminCouponDto>
 
     @GET("admin/alerts")
-    suspend fun getAlerts(): Response<List<AdminAlertDto>>
+    suspend fun getAlerts(): Response<ResponseBody>
 
     @POST("admin/alerts")
     suspend fun broadcastAlert(@Body request: AdminBroadcastRequest): Response<BasicMessageResponse>
+
+    @PATCH("admin/alerts/{id}")
+    suspend fun toggleAlert(
+        @Path("id") id: String,
+        @Body request: AdminToggleRequest
+    ): Response<AdminAlertDto>
 }

@@ -1,9 +1,15 @@
 package com.example.network
 
 import com.example.BuildConfig
+import com.squareup.moshi.FromJson
 import com.squareup.moshi.Json
+import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Qualifier
+import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.runBlocking
 import okhttp3.Authenticator
@@ -12,6 +18,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
+import org.json.JSONArray
+import org.json.JSONObject
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
@@ -22,6 +31,74 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
+
+@Retention(AnnotationRetention.RUNTIME)
+@JsonQualifier
+annotation class FlexibleId
+
+class FlexibleIdAdapter {
+    @FromJson
+    @FlexibleId
+    fun fromJson(reader: JsonReader): String {
+        return when (reader.peek()) {
+            JsonReader.Token.NUMBER -> {
+                val raw = reader.nextString()
+                raw.removeSuffix(".0")
+            }
+            JsonReader.Token.STRING -> reader.nextString()
+            JsonReader.Token.NULL -> {
+                reader.nextNull<Unit>()
+                ""
+            }
+            else -> {
+                reader.skipValue()
+                ""
+            }
+        }
+    }
+
+    @ToJson
+    fun toJson(writer: JsonWriter, @FlexibleId value: String?) {
+        writer.value(value)
+    }
+}
+
+object MuscleTonikJson {
+    val moshi: Moshi = Moshi.Builder()
+        .add(FlexibleIdAdapter())
+        .addLast(KotlinJsonAdapterFactory())
+        .build()
+
+    inline fun <reified T> parseFlexibleList(
+        rawJson: String?,
+        vararg wrapperKeys: String
+    ): List<T> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        val trimmed = rawJson.trim()
+        val listType = Types.newParameterizedType(List::class.java, T::class.java)
+        val adapter: JsonAdapter<List<T>> = moshi.adapter(listType)
+        return try {
+            if (trimmed.startsWith("[")) {
+                adapter.fromJson(trimmed).orEmpty()
+            } else if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                val keys = (wrapperKeys.toList() + listOf("data", "items", "results")).distinct()
+                var arr: JSONArray? = null
+                for (k in keys) {
+                    if (obj.has(k) && obj.optJSONArray(k) != null) {
+                        arr = obj.optJSONArray(k)
+                        break
+                    }
+                }
+                if (arr != null) adapter.fromJson(arr.toString()).orEmpty() else emptyList()
+            } else {
+                emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+}
 
 @JsonClass(generateAdapter = true)
 data class LoginRequest(
@@ -77,8 +154,8 @@ data class UpdateProfileRequest(
 
 @JsonClass(generateAdapter = true)
 data class RemoteUserDto(
-    @Json(name = "id") val id: String? = null,
-    @Json(name = "_id") val mongoId: String? = null,
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "_id") val mongoId: String = "",
     @Json(name = "full_name") val fullName: String = "",
     @Json(name = "name") val name: String = "",
     @Json(name = "email") val email: String = "",
@@ -108,6 +185,7 @@ data class AuthResponse(
 @JsonClass(generateAdapter = true)
 data class BasicMessageResponse(
     @Json(name = "success") val success: Boolean = true,
+    @Json(name = "ok") val ok: Boolean = true,
     @Json(name = "message") val message: String = ""
 )
 
@@ -122,8 +200,11 @@ data class CouponValidateResponse(
     @Json(name = "valid") val valid: Boolean = false,
     @Json(name = "code") val code: String = "",
     @Json(name = "discount_inr") val discountInr: Int = 0,
+    @Json(name = "discount") val discountAlt: Int = 0,
     @Json(name = "message") val message: String = ""
-)
+) {
+    val resolvedDiscountInr: Int get() = if (discountInr > 0) discountInr else discountAlt
+}
 
 @JsonClass(generateAdapter = true)
 data class RemoteOrderItemDto(
@@ -175,11 +256,13 @@ data class RemoteOrderRequest(
 
 @JsonClass(generateAdapter = true)
 data class RemoteOrderTrackResponse(
-    @Json(name = "order_number") val orderNumber: String,
-    @Json(name = "status") val status: String,
+    @Json(name = "order_number") val orderNumber: String = "",
+    @Json(name = "orderNumber") val orderNumberCamel: String = "",
+    @Json(name = "status") val status: String = "PENDING",
     @Json(name = "payment_status") val paymentStatus: String = "PENDING",
     @Json(name = "step_index") val stepIndex: Int = 0,
     @Json(name = "total_inr") val totalInr: Int? = null,
+    @Json(name = "total") val totalAlt: Double? = null,
     @Json(name = "items_summary") val itemsSummary: String? = null,
     @Json(name = "payment_method") val paymentMethod: String? = null,
     @Json(name = "delivery_city") val deliveryCity: String? = null,
@@ -188,7 +271,10 @@ data class RemoteOrderTrackResponse(
     @Json(name = "tracking_number") val trackingNumber: String = "",
     @Json(name = "updated_at") val updatedAt: String = "",
     @Json(name = "courier_note") val courierNote: String = ""
-)
+) {
+    val resolvedOrderNumber: String get() = orderNumber.ifBlank { orderNumberCamel }
+    val resolvedTotalInr: Int? get() = totalInr ?: totalAlt?.toInt()
+}
 
 @JsonClass(generateAdapter = true)
 data class OrderFeedbackRequest(
@@ -219,10 +305,12 @@ data class MemberPassResponse(
 
 @JsonClass(generateAdapter = true)
 data class RemoteNotificationDto(
-    @Json(name = "id") val id: String,
-    @Json(name = "title") val title: String,
-    @Json(name = "body") val body: String,
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @Json(name = "title") val title: String = "",
+    @Json(name = "body") val body: String = "",
+    @Json(name = "message") val messageAlt: String = "",
     @Json(name = "timestamp") val timestamp: String = "",
+    @Json(name = "createdAt") val createdAt: String = "",
     @Json(name = "category") val category: String = "UPDATE",
     @Json(name = "is_unread") val isUnread: Boolean = true,
     @Json(name = "product_id") val productId: String? = null,
@@ -231,37 +319,102 @@ data class RemoteNotificationDto(
 
 @JsonClass(generateAdapter = true)
 data class RemoteBannerDto(
-    @Json(name = "id") val id: String = "",
-    @Json(name = "_id") val mongoId: String? = null,
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "_id") val mongoId: String = "",
+    @Json(name = "layout") val layout: String = "slide",
+    @Json(name = "placement") val placement: String = "home",
+    @Json(name = "image") val image: String? = null,
+    @Json(name = "imageMobile") val imageMobile: String? = null,
+    @Json(name = "image_url") val imageUrl: String? = null,
+    @Json(name = "mainImage") val mainImage: String? = null,
+    @Json(name = "alt") val alt: String = "",
     @Json(name = "eyebrow") val eyebrow: String = "",
+    @Json(name = "title") val title: String = "",
+    @Json(name = "heading") val heading: String = "",
     @Json(name = "headline") val headline: String = "",
-    @Json(name = "price_highlight") val priceHighlight: String = "",
     @Json(name = "subtitle") val subtitle: String = "",
-    @Json(name = "cta_label") val ctaLabel: String = "Shop Now",
+    @Json(name = "subheadingText") val subheadingText: String = "",
+    @Json(name = "paragraph") val paragraph: String = "",
+    @Json(name = "offerText") val offerText: String = "",
+    @Json(name = "price_highlight") val priceHighlight: String = "",
+    @Json(name = "ctaText") val ctaText: String = "",
+    @Json(name = "cta_label") val ctaLabel: String = "",
+    @Json(name = "ctaUrl") val ctaUrl: String = "",
+    @Json(name = "href") val href: String = "",
     @Json(name = "badge_text") val badgeText: String = "",
     @Json(name = "linked_product_id") val linkedProductId: String? = null,
     @Json(name = "linked_category") val linkedCategory: String? = null,
-    @Json(name = "image_url") val imageUrl: String? = null,
     @Json(name = "active") val active: Boolean = true
 ) {
-    val resolvedId: String get() = id.ifBlank { mongoId.orEmpty() }
+    val resolvedId: String get() = id.ifBlank { mongoId }
+    val resolvedImageUrl: String?
+        get() = listOf(imageMobile, image, imageUrl, mainImage)
+            .firstOrNull { !it.isNullOrBlank() }
+    val resolvedHeadline: String
+        get() = listOf(headline, heading, title, alt)
+            .firstOrNull { it.isNotBlank() } ?: ""
+    val resolvedSubtitle: String
+        get() = listOf(subtitle, subheadingText, paragraph)
+            .firstOrNull { it.isNotBlank() } ?: ""
+    val resolvedCtaLabel: String
+        get() = ctaText.ifBlank { ctaLabel }
+    val resolvedPriceHighlight: String
+        get() = offerText.ifBlank { priceHighlight }
+    val resolvedLinkedProductId: String?
+        get() {
+            if (!linkedProductId.isNullOrBlank()) return linkedProductId
+            val targetUrl = ctaUrl.ifBlank { href }
+            val match = Regex("[?&]id=([A-Za-z0-9_-]+)").find(targetUrl)
+            return match?.groupValues?.getOrNull(1)
+        }
 }
+
+@JsonClass(generateAdapter = true)
+data class SlideshowSettingsDto(
+    @Json(name = "intervalSeconds") val intervalSeconds: Double = 3.0,
+    @Json(name = "autoplay") val autoplay: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class CatalogBannersEnvelope(
+    @Json(name = "banners") val banners: List<RemoteBannerDto> = emptyList(),
+    @Json(name = "slideshowSettings") val slideshowSettings: SlideshowSettingsDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteLookupItemDto(
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @Json(name = "name") val name: String = "",
+    @Json(name = "icon") val icon: String = ""
+)
 
 @JsonClass(generateAdapter = true)
 data class CatalogLookupsResponse(
     @Json(name = "announcements") val announcements: List<String> = emptyList(),
-    @Json(name = "categories") val categories: List<String> = emptyList(),
-    @Json(name = "brands") val brands: List<String> = emptyList()
+    @Json(name = "categories") val categories: List<RemoteLookupItemDto> = emptyList(),
+    @Json(name = "brands") val brands: List<RemoteLookupItemDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
 data class RemoteProductReviewDto(
-    @Json(name = "id") val id: String = "",
-    @Json(name = "author_name") val authorName: String = "Verified Buyer",
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @Json(name = "author_name") val authorName: String = "",
+    @Json(name = "userName") val userName: String = "",
     @Json(name = "rating") val rating: Int = 5,
     @Json(name = "comment") val comment: String = "",
     @Json(name = "verified_purchase") val verifiedPurchase: Boolean = true,
-    @Json(name = "created_at") val createdAt: String = ""
+    @Json(name = "created_at") val createdAt: String = "",
+    @Json(name = "createdAt") val createdAtCamel: String = ""
+) {
+    val resolvedAuthor: String get() = authorName.ifBlank { userName }.ifBlank { "Verified Buyer" }
+    val resolvedDate: String get() = createdAt.ifBlank { createdAtCamel }
+}
+
+@JsonClass(generateAdapter = true)
+data class CatalogReviewsEnvelope(
+    @Json(name = "reviews") val reviews: List<RemoteProductReviewDto> = emptyList(),
+    @Json(name = "count") val count: Int = 0,
+    @Json(name = "average") val average: Double = 0.0
 )
 
 @JsonClass(generateAdapter = true)
@@ -271,34 +424,119 @@ data class HealthResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class RemoteFlavorDto(
+    @Json(name = "name") val name: String = "",
+    @Json(name = "image") val image: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class RemoteProductDto(
-    @Json(name = "id") val id: String = "",
-    @Json(name = "_id") val mongoId: String? = null,
-    @Json(name = "name") val name: String,
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @FlexibleId @Json(name = "_id") val mongoId: String = "",
+    @Json(name = "name") val name: String = "",
     @Json(name = "brand") val brand: String = "Muscle Tonik",
-    @Json(name = "category") val category: String = "WHEY_PROTEIN",
-    @Json(name = "price_inr") val priceInr: Int,
-    @Json(name = "mrp_inr") val mrpInr: Int,
-    @Json(name = "weight_label") val weightLabel: String = "",
-    @Json(name = "image_url") val imageUrl: String? = null,
-    @Json(name = "gallery_urls") val galleryUrls: List<String>? = null,
-    @Json(name = "in_stock") val inStock: Boolean = true,
-    @Json(name = "stock_quantity") val stockQuantity: Int = 25,
+    @Json(name = "category") val category: String = "whey-protein",
+    @Json(name = "price") val price: Double? = null,
+    @Json(name = "price_inr") val priceInrSnake: Int? = null,
+    @Json(name = "oldPrice") val oldPrice: Double? = null,
+    @Json(name = "mrp_inr") val mrpInrSnake: Int? = null,
+    @Json(name = "crazyDeal") val crazyDeal: Boolean = false,
+    @Json(name = "crazyDealPrice") val crazyDealPrice: Double? = null,
+    @Json(name = "weight") val weight: String = "",
+    @Json(name = "weight_label") val weightLabelSnake: String = "",
+    @Json(name = "weightOptions") val weightOptions: List<String> = emptyList(),
+    @Json(name = "size_options") val sizeOptionsSnake: List<String> = emptyList(),
+    @Json(name = "images") val images: List<String> = emptyList(),
+    @Json(name = "image_url") val imageUrlSnake: String? = null,
+    @Json(name = "galleryImages") val galleryImages: List<String> = emptyList(),
+    @Json(name = "gallery_urls") val galleryUrlsSnake: List<String> = emptyList(),
+    @Json(name = "stock") val stock: Int? = null,
+    @Json(name = "stock_quantity") val stockQuantitySnake: Int? = null,
+    @Json(name = "in_stock") val inStockSnake: Boolean? = null,
+    @Json(name = "status") val status: String = "active",
+    @Json(name = "hidden") val hidden: Boolean = false,
     @Json(name = "rating") val rating: Double? = null,
-    @Json(name = "review_count") val reviewCount: Int = 0,
-    @Json(name = "description") val description: String? = null,
-    @Json(name = "benefits") val benefits: List<String>? = null,
+    @Json(name = "reviews") val reviewsCount: Int? = null,
+    @Json(name = "review_count") val reviewCountSnake: Int? = null,
+    @Json(name = "badge") val badge: String = "",
+    @Json(name = "featured") val featured: Boolean = false,
+    @Json(name = "deal") val deal: Boolean = false,
+    @Json(name = "newArrival") val newArrival: Boolean = false,
+    @Json(name = "is_launching_offer") val isLaunchingOfferSnake: Boolean = false,
+    @Json(name = "is_trending") val isTrendingSnake: Boolean = false,
+    @Json(name = "is_new") val isNewSnake: Boolean = false,
+    @Json(name = "short") val shortDesc: String = "",
+    @Json(name = "desc") val desc: String = "",
+    @Json(name = "description") val descriptionSnake: String = "",
+    @Json(name = "benefits") val benefits: List<String> = emptyList(),
     @Json(name = "ingredients") val ingredients: String? = null,
     @Json(name = "nutrition_info") val nutritionInfo: String? = null,
+    @Json(name = "protein") val protein: String = "",
+    @Json(name = "servings") val servings: Int = 0,
+    @Json(name = "calories") val calories: Int = 0,
     @Json(name = "how_to_use") val howToUse: String? = null,
-    @Json(name = "flavor_options") val flavorOptions: List<String>? = null,
-    @Json(name = "size_options") val sizeOptions: List<String>? = null,
-    @Json(name = "is_launching_offer") val isLaunchingOffer: Boolean = false,
-    @Json(name = "is_trending") val isTrending: Boolean = false,
-    @Json(name = "is_new") val isNew: Boolean = false
+    @Json(name = "flavor") val flavor: String = "",
+    @Json(name = "flavors") val flavors: List<RemoteFlavorDto> = emptyList(),
+    @Json(name = "flavor_options") val flavorOptionsSnake: List<String> = emptyList()
 ) {
-    val resolvedId: String get() = id.ifBlank { mongoId.orEmpty() }
+    val resolvedId: String get() = id.ifBlank { mongoId }
+    val resolvedPriceInr: Int
+        get() {
+            val base = (price?.toInt() ?: priceInrSnake ?: 0)
+            val dealP = crazyDealPrice?.toInt() ?: 0
+            return if (crazyDeal && dealP in 1 until base) dealP else base
+        }
+    val resolvedMrpInr: Int
+        get() = (oldPrice?.toInt() ?: mrpInrSnake ?: resolvedPriceInr).coerceAtLeast(resolvedPriceInr)
+    val resolvedStock: Int
+        get() = (stock ?: stockQuantitySnake ?: if (inStockSnake == false) 0 else 25).coerceAtLeast(0)
+    val isActiveAndVisible: Boolean
+        get() = !hidden && !status.equals("hidden", ignoreCase = true) && !status.equals("archived", ignoreCase = true)
+    val resolvedWeight: String
+        get() = weight.ifBlank { weightLabelSnake }.ifBlank { "Standard" }
+    val resolvedPrimaryImage: String?
+        get() = images.firstOrNull { it.isNotBlank() } ?: imageUrlSnake?.takeIf { it.isNotBlank() }
+    val resolvedGallery: List<String>
+        get() = (images + galleryImages + galleryUrlsSnake).filter { it.isNotBlank() }.distinct()
+    val resolvedDescription: String
+        get() = desc.ifBlank { descriptionSnake }.ifBlank { shortDesc }
+    val resolvedReviewsCount: Int
+        get() = reviewsCount ?: reviewCountSnake ?: 0
+    val resolvedFlavors: List<String>
+        get() {
+            val fromObj = flavors.map { it.name.trim() }.filter { it.isNotEmpty() }
+            if (fromObj.isNotEmpty()) return fromObj
+            val fromStr = flavor.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            if (fromStr.isNotEmpty()) return fromStr
+            return flavorOptionsSnake.ifEmpty { listOf("Standard") }
+        }
+    val resolvedSizes: List<String>
+        get() = weightOptions.ifEmpty { sizeOptionsSnake }.ifEmpty { listOf(resolvedWeight) }
+    val resolvedNutritionInfo: String?
+        get() {
+            if (!nutritionInfo.isNullOrBlank()) return nutritionInfo
+            val parts = buildList {
+                if (protein.isNotBlank()) add("Protein: $protein")
+                if (servings > 0) add("Servings: $servings")
+                if (calories > 0) add("Calories: $calories kcal")
+            }
+            return parts.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+        }
 }
+
+@JsonClass(generateAdapter = true)
+data class CatalogMetaDto(
+    @Json(name = "total") val total: Int = 0,
+    @Json(name = "page") val page: Int = 1,
+    @Json(name = "limit") val limit: Int = 50,
+    @Json(name = "totalPages") val totalPages: Int = 1
+)
+
+@JsonClass(generateAdapter = true)
+data class CatalogProductsEnvelope(
+    @Json(name = "data") val data: List<RemoteProductDto> = emptyList(),
+    @Json(name = "meta") val meta: CatalogMetaDto? = null
+)
 
 interface MuscleTonikApiService {
 
@@ -311,21 +549,21 @@ interface MuscleTonikApiService {
         @Query("category") category: String? = null,
         @Query("brand") brand: String? = null,
         @Query("sort") sort: String? = null,
-        @Query("page") page: Int? = null,
-        @Query("limit") limit: Int? = null
-    ): Response<List<RemoteProductDto>>
+        @Query("page") page: Int? = 1,
+        @Query("limit") limit: Int? = 100
+    ): Response<CatalogProductsEnvelope>
 
     @GET("catalog/products/{id}")
     suspend fun getProductById(@Path("id") id: String): Response<RemoteProductDto>
 
     @GET("catalog/banners")
-    suspend fun getBanners(): Response<List<RemoteBannerDto>>
+    suspend fun getBanners(): Response<CatalogBannersEnvelope>
 
     @GET("catalog/lookups")
     suspend fun getLookups(): Response<CatalogLookupsResponse>
 
     @GET("catalog/products/{id}/reviews")
-    suspend fun getProductReviews(@Path("id") id: String): Response<List<RemoteProductReviewDto>>
+    suspend fun getProductReviews(@Path("id") id: String): Response<CatalogReviewsEnvelope>
 
     @POST("auth/login")
     suspend fun login(@Body request: LoginRequest): Response<AuthResponse>
@@ -379,7 +617,7 @@ interface MuscleTonikApiService {
     suspend fun verifyCheckoutPayment(@Body request: CheckoutVerifyRequest): Response<RemoteOrderTrackResponse>
 
     @GET("orders")
-    suspend fun getOrders(): Response<List<RemoteOrderTrackResponse>>
+    suspend fun getOrders(): Response<ResponseBody>
 
     @POST("orders/{orderNumber}/feedback")
     suspend fun submitOrderFeedback(
@@ -397,7 +635,7 @@ interface MuscleTonikApiService {
     suspend fun getMemberPass(): Response<MemberPassResponse>
 
     @GET("notifications")
-    suspend fun getNotifications(): Response<List<RemoteNotificationDto>>
+    suspend fun getNotifications(): Response<ResponseBody>
 }
 
 object MuscleTonikNetwork {
@@ -410,9 +648,7 @@ object MuscleTonikNetwork {
         onTokensRefreshed: (suspend (String, String?) -> Unit)? = null,
         onUnauthorized: () -> Unit = {}
     ): Retrofit {
-        val moshi = Moshi.Builder()
-            .addLast(KotlinJsonAdapterFactory())
-            .build()
+        val moshi = MuscleTonikJson.moshi
 
         val rawUrl = baseUrlOverride ?: BuildConfig.API_BASE_URL
         val baseUrl = if (rawUrl.endsWith("/")) rawUrl else "$rawUrl/"
@@ -502,8 +738,8 @@ object MuscleTonikNetwork {
         val okHttpClient = OkHttpClient.Builder()
             .addInterceptor(authInterceptor)
             .authenticator(tokenAuthenticator)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .build()
 

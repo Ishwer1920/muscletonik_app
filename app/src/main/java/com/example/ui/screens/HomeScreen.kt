@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -859,29 +860,36 @@ private fun HeroPromotionalCarousel(
     banners: List<HeroBannerOffer>,
     onBannerClick: (HeroBannerOffer) -> Unit
 ) {
+    if (banners.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(DarkGraphite)
+                .border(1.dp, GraphiteBorder, RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Loading Muscle Tonik offers...",
+                style = MaterialTheme.typography.bodySmall,
+                color = CoolGrey
+            )
+        }
+        return
+    }
+
     val pagerState = rememberPagerState(pageCount = { banners.size })
     val scope = rememberCoroutineScope()
 
-    // Smooth automatic campaign rotation
     LaunchedEffect(pagerState.currentPage, banners.size) {
-        delay(5000L)
+        delay(4500L)
         if (banners.size > 1) {
             val next = (pagerState.currentPage + 1) % banners.size
             pagerState.animateScrollToPage(next)
         }
     }
-
-    // Subtle animated atmospheric lime glow
-    val glowTransition = rememberInfiniteTransition(label = "hero_glow")
-    val glowShift by glowTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.78f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "hero_glow_shift"
-    )
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -891,9 +899,9 @@ private fun HeroPromotionalCarousel(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
-                .height(242.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .border(1.dp, GraphiteBorder, RoundedCornerShape(24.dp))
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(18.dp))
+                .border(1.dp, GraphiteBorder, RoundedCornerShape(18.dp))
                 .background(DarkGraphite)
         ) {
             HorizontalPager(
@@ -907,179 +915,141 @@ private fun HeroPromotionalCarousel(
                         .clickable { onBannerClick(banner) }
                         .testTag("hero_banner_${banner.id}")
                 ) {
-                    // Deep athletic backdrop with subtle dynamic radial Electric Lime aura
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(Color(0xFF1E1E22), Color(0xFF131316), Color(0xFF0C0C0E))
-                            )
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    ElectricLime.copy(alpha = 0.16f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * glowShift, size.height * 0.22f),
-                                radius = size.minDimension * 0.85f
-                            ),
-                            radius = size.minDimension * 0.85f,
-                            center = Offset(size.width * glowShift, size.height * 0.22f)
-                        )
-                    }
+                    ProductRemoteOrLocalImage(
+                        imageUrl = banner.imageUrl,
+                        fallbackResId = banner.imageResId,
+                        contentDescription = banner.headline.ifBlank { "Muscle Tonik Banner" },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 18.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1.15f),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = DiscountOrange
-                            ) {
-                                Text(
-                                    text = banner.badgeText,
-                                    color = PureWhite,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-
-                            Text(
-                                text = banner.headline,
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.Black,
-                                    lineHeight = 26.sp,
-                                    letterSpacing = (-0.5).sp
-                                ),
-                                color = PureWhite,
-                                maxLines = 2
-                            )
-
-                            Text(
-                                text = banner.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CoolGrey,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            Spacer(modifier = Modifier.height(2.dp))
-
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = ElectricLime,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onBannerClick(banner) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(
-                                        text = banner.ctaLabel,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
-                                        color = InkBlack
+                    if (banner.headline.isNotBlank() || banner.ctaLabel.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            DeepCharcoal.copy(alpha = 0.25f),
+                                            DeepCharcoal.copy(alpha = 0.88f)
+                                        )
                                     )
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                                        contentDescription = null,
-                                        tint = InkBlack,
-                                        modifier = Modifier.size(15.dp)
+                                )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (banner.badgeText.isNotBlank()) {
+                                Surface(shape = RoundedCornerShape(6.dp), color = DiscountOrange) {
+                                    Text(
+                                        text = banner.badgeText,
+                                        color = PureWhite,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
                             }
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        // Right Studio Product Showcase Frame
-                        Box(
-                            modifier = Modifier
-                                .size(134.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .border(1.dp, ElectricLime.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                                .background(ElevatedGraphite)
-                        ) {
-                            ProductRemoteOrLocalImage(
-                                imageUrl = banner.imageUrl,
-                                fallbackResId = banner.imageResId,
-                                contentDescription = banner.headline,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = DeepCharcoal.copy(alpha = 0.88f),
-                                border = BorderStroke(1.dp, ElectricLime.copy(alpha = 0.6f)),
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(6.dp)
-                            ) {
+                            if (banner.headline.isNotBlank()) {
                                 Text(
-                                    text = banner.priceHighlight,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black),
-                                    color = ElectricLime,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    text = banner.headline,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
+                                    color = PureWhite,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            if (banner.subtitle.isNotBlank()) {
+                                Text(
+                                    text = banner.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CoolGrey,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (banner.ctaLabel.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ElectricLime,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onBannerClick(banner) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = banner.ctaLabel,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black),
+                                            color = InkBlack
+                                        )
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                            contentDescription = null,
+                                            tint = InkBlack,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Minimal translucent swipe controls
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(DeepCharcoal.copy(alpha = 0.72f))
-                            .border(1.dp, GraphiteBorder, CircleShape)
-                            .clickable {
-                                val prev = (pagerState.currentPage - 1 + banners.size) % banners.size
-                                scope.launch { pagerState.animateScrollToPage(prev) }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                            contentDescription = "Previous slide",
-                            tint = PureWhite,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(DeepCharcoal.copy(alpha = 0.72f))
-                            .border(1.dp, GraphiteBorder, CircleShape)
-                            .clickable {
-                                val next = (pagerState.currentPage + 1) % banners.size
-                                scope.launch { pagerState.animateScrollToPage(next) }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = "Next slide",
-                            tint = ElectricLime,
-                            modifier = Modifier.size(17.dp)
-                        )
+            if (banners.size > 1) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(DeepCharcoal.copy(alpha = 0.72f))
+                                .border(1.dp, GraphiteBorder, CircleShape)
+                                .clickable {
+                                    val prev = (pagerState.currentPage - 1 + banners.size) % banners.size
+                                    scope.launch { pagerState.animateScrollToPage(prev) }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                                contentDescription = "Previous slide",
+                                tint = PureWhite,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(DeepCharcoal.copy(alpha = 0.72f))
+                                .border(1.dp, GraphiteBorder, CircleShape)
+                                .clickable {
+                                    val next = (pagerState.currentPage + 1) % banners.size
+                                    scope.launch { pagerState.animateScrollToPage(next) }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = "Next slide",
+                                tint = ElectricLime,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -43,6 +43,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -97,7 +99,6 @@ fun AdminDashboardOverlay(
             .statusBarsPadding()
             .testTag("admin_dashboard_overlay")
     ) {
-        // Admin Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -119,7 +120,7 @@ fun AdminDashboardOverlay(
                     )
                     Text(
                         text = if (state.isServerAuthorized) {
-                            "${state.verifiedRole.displayName} • Live Central DB"
+                            "${state.verifiedRole.displayName} • Live MongoDB Sync"
                         } else {
                             "Server RBAC Verification Required"
                         },
@@ -133,7 +134,6 @@ fun AdminDashboardOverlay(
             }
         }
 
-        // Status Feedback Banner
         state.statusBanner?.let { banner ->
             Surface(
                 color = ElectricLime.copy(alpha = 0.14f),
@@ -208,7 +208,6 @@ fun AdminDashboardOverlay(
             return
         }
 
-        // Section Tabs
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -240,22 +239,22 @@ fun AdminDashboardOverlay(
                     val d = state.dashboard
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            AdminKpiCard("Total Revenue", formatInr(d?.totalRevenueInr ?: 0), ElectricLime, Modifier.weight(1f))
-                            AdminKpiCard("Today's Sales", formatInr(d?.todaySalesInr ?: 0), FreshGreen, Modifier.weight(1f))
+                            AdminKpiCard("Total Revenue", formatInr(d?.resolvedTotalRevenue ?: 0), ElectricLime, Modifier.weight(1f))
+                            AdminKpiCard("Today's Sales", formatInr(d?.resolvedTodaySales ?: 0), FreshGreen, Modifier.weight(1f))
                         }
                     }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            AdminKpiCard("Total Orders", "${d?.totalOrders ?: 0}", PureWhite, Modifier.weight(1f))
-                            AdminKpiCard("Pending", "${d?.pendingOrders ?: 0}", DiscountOrange, Modifier.weight(1f))
-                            AdminKpiCard("Delivered", "${d?.deliveredOrders ?: 0}", FreshGreen, Modifier.weight(1f))
+                            AdminKpiCard("Total Orders", "${d?.resolvedTotalOrders ?: 0}", PureWhite, Modifier.weight(1f))
+                            AdminKpiCard("Pending", "${d?.resolvedPendingOrders ?: 0}", DiscountOrange, Modifier.weight(1f))
+                            AdminKpiCard("Delivered", "${d?.resolvedDeliveredOrders ?: 0}", FreshGreen, Modifier.weight(1f))
                         }
                     }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            AdminKpiCard("Customers", "${d?.totalCustomers ?: state.customers.size}", PureWhite, Modifier.weight(1f))
-                            AdminKpiCard("Products", "${d?.totalProducts ?: state.products.size}", PureWhite, Modifier.weight(1f))
-                            AdminKpiCard("Low Stock", "${d?.lowStockProducts ?: 0}", DiscountOrange, Modifier.weight(1f))
+                            AdminKpiCard("Customers", "${d?.resolvedTotalCustomers ?: state.customers.size}", PureWhite, Modifier.weight(1f))
+                            AdminKpiCard("Products", "${d?.resolvedTotalProducts ?: state.products.size}", PureWhite, Modifier.weight(1f))
+                            AdminKpiCard("Low Stock", "${d?.resolvedLowStock ?: 0}", DiscountOrange, Modifier.weight(1f))
                         }
                     }
                     item {
@@ -281,11 +280,11 @@ fun AdminDashboardOverlay(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column {
-                                    Text(tx.orderNumber, color = ElectricLime, fontWeight = FontWeight.Bold)
-                                    Text("${tx.customerName} • ${tx.orderStatus}", style = MaterialTheme.typography.bodySmall, color = CoolGrey)
+                                    Text(tx.resolvedOrderNumber, color = ElectricLime, fontWeight = FontWeight.Bold)
+                                    Text("${tx.resolvedCustomerName} • ${tx.resolvedStatus}", style = MaterialTheme.typography.bodySmall, color = CoolGrey)
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text(formatInr(tx.totalInr), color = PureWhite, fontWeight = FontWeight.Black)
+                                    Text(formatInr(tx.resolvedTotalInr), color = PureWhite, fontWeight = FontWeight.Black)
                                     Text(tx.paymentStatus, style = MaterialTheme.typography.labelSmall, color = FreshGreen)
                                 }
                             }
@@ -305,18 +304,21 @@ fun AdminDashboardOverlay(
                         ) {
                             Icon(Icons.Outlined.Add, contentDescription = null, tint = InkBlack)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Add New Product to Central DB", color = InkBlack, fontWeight = FontWeight.Black)
+                            Text("Quick Add Product", color = InkBlack, fontWeight = FontWeight.Black)
                         }
                     }
                     items(state.products, key = { it.resolvedId }) { prod ->
                         AdminProductRowCard(
                             product = prod,
                             onEdit = { editingProduct = prod },
+                            onToggleActive = { active ->
+                                adminViewModel.toggleProductStatus(prod.resolvedId, active, onStorefrontSynced)
+                            },
                             onAdjustStock = { nextStock ->
                                 adminViewModel.adjustStock(prod.resolvedId, nextStock, onStorefrontSynced)
                             },
-                            onArchive = {
-                                adminViewModel.archiveProduct(prod.resolvedId, onStorefrontSynced)
+                            onDelete = {
+                                adminViewModel.deleteProduct(prod.resolvedId, onStorefrontSynced)
                             }
                         )
                     }
@@ -353,17 +355,29 @@ fun AdminDashboardOverlay(
                             }
                         )
                     }
-                    items(state.banners, key = { it.resolvedId.ifBlank { it.headline } }) { banner ->
+                    items(state.banners, key = { it.resolvedId.ifBlank { it.resolvedHeadline } }) { banner ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = DarkGraphite,
                             border = BorderStroke(1.dp, GraphiteBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(banner.eyebrow, style = MaterialTheme.typography.labelSmall, color = ElectricLime)
-                                Text(banner.headline, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black), color = PureWhite)
-                                Text("${banner.priceHighlight} • CTA: ${banner.ctaLabel}", style = MaterialTheme.typography.bodySmall, color = CoolGrey)
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(banner.resolvedHeadline.ifBlank { banner.alt.ifBlank { "Home Banner" } }, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black), color = PureWhite)
+                                    Text(banner.ctaUrl.ifBlank { banner.resolvedCtaLabel }, style = MaterialTheme.typography.bodySmall, color = CoolGrey)
+                                }
+                                Switch(
+                                    checked = banner.active,
+                                    onCheckedChange = { next ->
+                                        adminViewModel.toggleBanner(banner.resolvedId, next, onStorefrontSynced)
+                                    },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = InkBlack, checkedTrackColor = ElectricLime)
+                                )
                             }
                         }
                     }
@@ -376,7 +390,7 @@ fun AdminDashboardOverlay(
                             onBroadcast = { t, b -> adminViewModel.broadcastNotification(t, b, "OFFER") }
                         )
                     }
-                    items(state.coupons, key = { it.id.ifBlank { it.code } }) { coupon ->
+                    items(state.coupons, key = { it.resolvedId }) { coupon ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = DarkGraphite,
@@ -404,6 +418,39 @@ fun AdminDashboardOverlay(
                             }
                         }
                     }
+                    if (state.alerts.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "ACTIVE ALERTS (${state.alerts.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black),
+                                color = PureWhite
+                            )
+                        }
+                        items(state.alerts, key = { it.resolvedId }) { alert ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = DarkGraphite,
+                                border = BorderStroke(1.dp, GraphiteBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(alert.title, color = PureWhite, fontWeight = FontWeight.Bold)
+                                        Text(alert.resolvedBody, style = MaterialTheme.typography.labelSmall, color = CoolGrey)
+                                    }
+                                    Switch(
+                                        checked = alert.active,
+                                        onCheckedChange = { next -> adminViewModel.toggleAlert(alert.resolvedId, next) },
+                                        colors = SwitchDefaults.colors(checkedThumbColor = InkBlack, checkedTrackColor = ElectricLime)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (state.customers.isNotEmpty()) {
                         item {
                             Text(
@@ -412,7 +459,7 @@ fun AdminDashboardOverlay(
                                 color = PureWhite
                             )
                         }
-                        items(state.customers.take(25), key = { it.id.ifBlank { it.email } }) { cust ->
+                        items(state.customers.take(25), key = { it.resolvedId }) { cust ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = DarkGraphite,
@@ -425,7 +472,7 @@ fun AdminDashboardOverlay(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column {
-                                        Text(cust.fullName.ifBlank { cust.email }, color = PureWhite, fontWeight = FontWeight.Bold)
+                                        Text(cust.resolvedName, color = PureWhite, fontWeight = FontWeight.Bold)
                                         Text("${cust.email} • ${cust.phone}", style = MaterialTheme.typography.labelSmall, color = CoolGrey)
                                     }
                                     Text("${cust.ordersCount} orders", style = MaterialTheme.typography.labelSmall, color = ElectricLime)
@@ -442,6 +489,8 @@ fun AdminDashboardOverlay(
     if (showCreateProduct || editingProduct != null) {
         AdminProductEditorDialog(
             initial = editingProduct,
+            brands = state.brands,
+            categories = state.categories,
             onDismiss = {
                 showCreateProduct = false
                 editingProduct = null
@@ -460,8 +509,8 @@ fun AdminDashboardOverlay(
 private fun AdminBannerCreator(
     onCreateBanner: (AdminBannerUpsertRequest, Uri?) -> Unit
 ) {
-    var bannerHeadline by remember { mutableStateOf("") }
-    var bannerPrice by remember { mutableStateOf("") }
+    var bannerTitle by remember { mutableStateOf("") }
+    var bannerCtaUrl by remember { mutableStateOf("") }
     var bannerCta by remember { mutableStateOf("Shop Now") }
     var pickedImageUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -473,10 +522,10 @@ private fun AdminBannerCreator(
 
     Surface(shape = RoundedCornerShape(16.dp), color = DarkGraphite, border = BorderStroke(1.dp, GraphiteBorder)) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("PUBLISH LIVE HERO BANNER (NO APK UPDATE)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black), color = ElectricLime)
-            OutlinedTextField(value = bannerHeadline, onValueChange = { bannerHeadline = it }, label = { Text("Headline (e.g. CREATINE DEAL)") }, singleLine = true, colors = adminFieldColors(), modifier = Modifier.fillMaxWidth())
+            Text("PUBLISH LIVE BANNER (WEBSITE + APP)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black), color = ElectricLime)
+            OutlinedTextField(value = bannerTitle, onValueChange = { bannerTitle = it }, label = { Text("Banner Title / Alt") }, singleLine = true, colors = adminFieldColors(), modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = bannerPrice, onValueChange = { bannerPrice = it }, label = { Text("Price Highlight") }, singleLine = true, colors = adminFieldColors(), modifier = Modifier.weight(1f))
+                OutlinedTextField(value = bannerCtaUrl, onValueChange = { bannerCtaUrl = it }, label = { Text("Link (e.g. product.html?id=3058)") }, singleLine = true, colors = adminFieldColors(), modifier = Modifier.weight(1f))
                 OutlinedTextField(value = bannerCta, onValueChange = { bannerCta = it }, label = { Text("CTA Label") }, singleLine = true, colors = adminFieldColors(), modifier = Modifier.weight(1f))
             }
             OutlinedButton(
@@ -489,7 +538,7 @@ private fun AdminBannerCreator(
                 Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, tint = ElectricLime)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (pickedImageUri != null) "Banner Photo Selected" else "Upload Banner Image (Photo Picker)",
+                    text = if (pickedImageUri != null) "Banner Photo Selected" else "Pick Banner Image from Gallery",
                     color = ElectricLime,
                     fontWeight = FontWeight.Bold
                 )
@@ -498,17 +547,15 @@ private fun AdminBannerCreator(
                 onClick = {
                     onCreateBanner(
                         AdminBannerUpsertRequest(
-                            eyebrow = "LIVE CAMPAIGN",
-                            headline = bannerHeadline.trim(),
-                            priceHighlight = bannerPrice.trim(),
-                            subtitle = "Synced live across web & Android",
-                            ctaLabel = bannerCta.trim().ifBlank { "Shop Now" },
+                            title = bannerTitle.trim(),
+                            ctaText = bannerCta.trim().ifBlank { "Shop Now" },
+                            ctaUrl = bannerCtaUrl.trim(),
                             active = true
                         ),
                         pickedImageUri
                     )
-                    bannerHeadline = ""
-                    bannerPrice = ""
+                    bannerTitle = ""
+                    bannerCtaUrl = ""
                     pickedImageUri = null
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = ElectricLime),

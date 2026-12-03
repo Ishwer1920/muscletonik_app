@@ -23,18 +23,22 @@ import com.example.data.TrackedOrderStatus
 import com.example.data.TrainingGoal
 import com.example.data.HeroBannerOffer
 import com.example.data.UserRole
+import com.example.data.normalizeMediaUrl
 import com.example.network.CheckoutSessionRequest
 import com.example.network.CheckoutVerifyRequest
 import com.example.network.CouponValidateRequest
 import com.example.network.ForgotPasswordRequest
 import com.example.network.LoginRequest
+import com.example.network.MuscleTonikJson
 import com.example.network.MuscleTonikNetwork
 import com.example.network.OrderFeedbackRequest
 import com.example.network.RefreshTokenRequest
 import com.example.network.RegisterRequest
 import com.example.network.RemoteBannerDto
+import com.example.network.RemoteNotificationDto
 import com.example.network.RemoteOrderItemDto
 import com.example.network.RemoteOrderRequest
+import com.example.network.RemoteOrderTrackResponse
 import com.example.network.RemoteProductDto
 import com.example.network.ResetPasswordRequest
 import com.example.network.SealVerifyRequest
@@ -107,9 +111,9 @@ data class MuscleTonikUiState(
     val recentSearches: List<String> = emptyList(),
     val filterState: FilterState = FilterState(),
     val announcements: List<String> = MuscleTonikCatalog.defaultAnnouncements,
-    val heroBanners: List<HeroBannerOffer> = MuscleTonikCatalog.heroBanners,
-    val allProducts: List<Product> = MuscleTonikCatalog.products,
-    val filteredProducts: List<Product> = MuscleTonikCatalog.products,
+    val heroBanners: List<HeroBannerOffer> = emptyList(),
+    val allProducts: List<Product> = emptyList(),
+    val filteredProducts: List<Product> = emptyList(),
     val selectedProduct: Product? = null,
     val cartLines: List<CartLineItem> = emptyList(),
     val favoriteIds: Set<String> = emptySet(),
@@ -158,8 +162,9 @@ private data class LocalUiInputs(
     val searchQuery: String = "",
     val filterState: FilterState = FilterState(),
     val announcements: List<String> = MuscleTonikCatalog.defaultAnnouncements,
-    val heroBanners: List<HeroBannerOffer> = MuscleTonikCatalog.heroBanners,
-    val liveProducts: List<Product> = MuscleTonikCatalog.products,
+    val heroBanners: List<HeroBannerOffer> = emptyList(),
+    val liveProducts: List<Product> = emptyList(),
+    val brandLookupMap: Map<String, String> = emptyMap(),
     val notifications: List<StoreAlertItem> = emptyList(),
     val isAdminModeOpen: Boolean = false,
     val isCatalogLoading: Boolean = true,
@@ -407,33 +412,44 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 // Continue gracefully to catalog sync
             }
 
+            var brandMap = localInputs.value.brandLookupMap
             try {
                 val lookupsResp = withContext(Dispatchers.IO) { apiService.getLookups() }
-                val remoteAnnouncements = lookupsResp.body()?.announcements?.filter { it.isNotBlank() }
-                if (lookupsResp.isSuccessful && !remoteAnnouncements.isNullOrEmpty()) {
-                    localInputs.update { it.copy(announcements = remoteAnnouncements) }
+                val lookupsBody = lookupsResp.body()
+                if (lookupsResp.isSuccessful && lookupsBody != null) {
+                    val remoteAnnouncements = lookupsBody.announcements.filter { it.isNotBlank() }
+                    val mappedBrands = lookupsBody.brands
+                        .filter { it.id.isNotBlank() && it.name.isNotBlank() }
+                        .associate { it.id.lowercase() to it.name }
+                    if (mappedBrands.isNotEmpty()) brandMap = mappedBrands
+                    localInputs.update {
+                        it.copy(
+                            announcements = if (remoteAnnouncements.isNotEmpty()) remoteAnnouncements else it.announcements,
+                            brandLookupMap = brandMap
+                        )
+                    }
                 }
             } catch (_: Exception) {
-                // Keep default Muscle Tonik announcement strip
+                // Keep existing lookups
             }
 
             try {
                 val bannersResp = withContext(Dispatchers.IO) { apiService.getBanners() }
-                val remoteBanners = bannersResp.body()?.filter { it.active }
-                if (bannersResp.isSuccessful && !remoteBanners.isNullOrEmpty()) {
-                    localInputs.update { it.copy(heroBanners = remoteBanners.mapIndexed(::mapRemoteBanner)) }
+                val remoteBanners = bannersResp.body()?.banners?.filter { it.active }
+                if (bannersResp.isSuccessful && remoteBanners != null) {
+                    localInputs.update { it.copy(heroBanners = remoteBanners.map(::mapRemoteBanner)) }
                 }
             } catch (_: Exception) {
-                // Keep default hero offers
+                // Keep current banners on transient network error
             }
 
             // Fetch live product catalog from GET catalog/products
             var catalogSynced = false
             try {
-                val resp = withContext(Dispatchers.IO) { apiService.getProducts() }
-                val remoteItems = resp.body()
-                if (resp.isSuccessful && !remoteItems.isNullOrEmpty()) {
-                    val mapped = remoteItems.mapIndexed { idx, dto -> mapRemoteProduct(dto, idx) }
+                val resp = withContext(Dispatchers.IO) { apiService.getProducts(page = 1, limit = 100) }
+                val remoteItems = resp.body()?.data?.filter { it.isActiveAndVisible }
+                if (resp.isSuccessful && remoteItems != null) {
+                    val mapped = remoteItems.map { dto -> mapRemoteProduct(dto, brandMap) }
                     catalogSynced = true
                     localInputs.update {
                         it.copy(
@@ -445,20 +461,25 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 }
             } catch (_: Exception) {
-                // Retain bundled catalog gracefully
+                // Keep existing loaded catalog if transient error occurs
             }
 
-            // Fetch real server notifications if backend exposes GET /notifications (never fabricate fake alerts)
+            // Fetch real server notifications from GET notifications
             try {
                 val notifResp = withContext(Dispatchers.IO) { apiService.getNotifications() }
-                val remoteNotifs = notifResp.body()
-                if (notifResp.isSuccessful && remoteNotifs != null) {
+                val rawNotifs = withContext(Dispatchers.IO) { notifResp.body()?.string() }
+                if (notifResp.isSuccessful && !rawNotifs.isNullOrBlank()) {
+                    val remoteNotifs = MuscleTonikJson.parseFlexibleList<RemoteNotificationDto>(
+                        rawNotifs,
+                        "notifications",
+                        "alerts"
+                    )
                     val mappedAlerts = remoteNotifs.map { dto ->
                         StoreAlertItem(
                             id = dto.id,
                             title = dto.title,
-                            body = dto.body,
-                            timestampLabel = dto.timestamp,
+                            body = dto.body.ifBlank { dto.messageAlt },
+                            timestampLabel = dto.timestamp.ifBlank { dto.createdAt },
                             categoryTag = dto.category,
                             isUnread = dto.isUnread,
                             linkedProductId = dto.productId,
@@ -477,7 +498,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                         isCatalogLoading = false,
                         isRefreshing = false,
                         snackbarMessage = if (isManualRefresh) {
-                            "Could not reach muscletonik.com/api/v1/products — showing cached catalog"
+                            "Could not reach muscletonik.com/api/catalog/products"
                         } else it.snackbarMessage
                     )
                 }
@@ -487,58 +508,92 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun mapRemoteBanner(idx: Int, dto: RemoteBannerDto): HeroBannerOffer {
-        val fallback = MuscleTonikCatalog.heroBanners[idx % MuscleTonikCatalog.heroBanners.size]
-        val cat = dto.linkedCategory?.let { raw ->
-            SupplementCategory.entries.firstOrNull {
-                it.name.equals(raw, ignoreCase = true) || it.label.equals(raw, ignoreCase = true)
-            }
-        }
+    private fun mapRemoteBanner(dto: RemoteBannerDto): HeroBannerOffer {
+        val cat = dto.linkedCategory?.let(::resolveCategorySlug)
         return HeroBannerOffer(
             id = dto.resolvedId,
-            eyebrow = dto.eyebrow.ifBlank { fallback.eyebrow },
-            headline = dto.headline,
-            priceHighlight = dto.priceHighlight,
-            subtitle = dto.subtitle,
-            ctaLabel = dto.ctaLabel.ifBlank { "Shop Now" },
+            eyebrow = dto.eyebrow,
+            headline = dto.resolvedHeadline,
+            priceHighlight = dto.resolvedPriceHighlight,
+            subtitle = dto.resolvedSubtitle,
+            ctaLabel = dto.resolvedCtaLabel,
             badgeText = dto.badgeText,
-            linkedProductId = dto.linkedProductId,
+            linkedProductId = dto.resolvedLinkedProductId,
             linkedCategory = cat,
-            imageResId = fallback.imageResId,
-            imageUrl = dto.imageUrl
+            imageResId = com.example.R.drawable.img_prod_whey_1796144121751,
+            imageUrl = normalizeMediaUrl(dto.resolvedImageUrl)
         )
     }
 
-    private fun mapRemoteProduct(dto: RemoteProductDto, idx: Int): Product {
-        val fallback = MuscleTonikCatalog.products[idx % MuscleTonikCatalog.products.size]
-        val cat = SupplementCategory.entries.firstOrNull {
-            it.name.equals(dto.category, ignoreCase = true) ||
-                it.label.equals(dto.category, ignoreCase = true)
-        } ?: fallback.category
-        return fallback.copy(
-            id = dto.resolvedId.ifBlank { fallback.id },
+    private fun resolveCategorySlug(raw: String): SupplementCategory {
+        val normalized = raw.trim().lowercase().replace("_", "-")
+        return when (normalized) {
+            "whey-protein" -> SupplementCategory.WHEY_PROTEIN
+            "whey-protein-isolate", "whey-isolate" -> SupplementCategory.WHEY_ISOLATE
+            "mass-gainer" -> SupplementCategory.MASS_GAINER
+            "creatine" -> SupplementCategory.CREATINE
+            "pre-workout" -> SupplementCategory.PRE_WORKOUT
+            "bcaa" -> SupplementCategory.BCAA
+            "eaa" -> SupplementCategory.EAA
+            "vitamins" -> SupplementCategory.VITAMINS
+            "fish-oil" -> SupplementCategory.FISH_OIL
+            "peanut-butter" -> SupplementCategory.PEANUT_BUTTER
+            "oats", "braekfast", "musli", "snacks" -> SupplementCategory.OATS
+            "protein-bars" -> SupplementCategory.PROTEIN_BARS
+            "collagen" -> SupplementCategory.COLLAGEN
+            "amino-acids" -> SupplementCategory.AMINO_ACIDS
+            "electrolytes" -> SupplementCategory.ELECTROLYTES
+            "plant-protein" -> SupplementCategory.PLANT_PROTEIN
+            "accessories" -> SupplementCategory.ACCESSORIES
+            "shaker", "shakers" -> SupplementCategory.SHAKERS
+            "wellness", "health-wellness", "greens", "fat-burner", "test-booster" -> SupplementCategory.HEALTH_WELLNESS
+            else -> SupplementCategory.entries.firstOrNull {
+                it.name.equals(raw.replace("-", "_"), ignoreCase = true) ||
+                    it.label.equals(raw, ignoreCase = true)
+            } ?: SupplementCategory.HEALTH_WELLNESS
+        }
+    }
+
+    private fun mapRemoteProduct(dto: RemoteProductDto, brandLookup: Map<String, String>): Product {
+        val cat = resolveCategorySlug(dto.category)
+        val displayBrand = brandLookup[dto.brand.lowercase()]
+            ?: dto.brand.split("-").joinToString(" ") { part ->
+                part.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+        val stockCount = dto.resolvedStock
+        val gallery = dto.resolvedGallery.mapNotNull(::normalizeMediaUrl)
+        val primaryImg = normalizeMediaUrl(dto.resolvedPrimaryImage) ?: gallery.firstOrNull()
+        return Product(
+            id = dto.resolvedId,
             name = dto.name,
-            brand = dto.brand,
+            brand = displayBrand,
             category = cat,
-            priceInr = dto.priceInr,
-            mrpInr = dto.mrpInr,
-            weightLabel = dto.weightLabel.ifBlank { fallback.weightLabel },
-            imageUrl = dto.imageUrl,
-            galleryUrls = dto.galleryUrls.orEmpty(),
-            inStock = dto.inStock && dto.stockQuantity > 0,
-            stockQuantity = dto.stockQuantity.coerceAtLeast(0),
-            rating = dto.rating,
-            reviewCount = dto.reviewCount,
-            description = dto.description?.takeIf { it.isNotBlank() } ?: fallback.description,
-            benefits = dto.benefits?.takeIf { it.isNotEmpty() } ?: fallback.benefits,
+            goals = listOf(TrainingGoal.MUSCLE_BUILDING),
+            priceInr = dto.resolvedPriceInr,
+            mrpInr = dto.resolvedMrpInr,
+            weightLabel = dto.resolvedWeight,
+            sizeOptions = dto.resolvedSizes,
+            flavorOptions = dto.resolvedFlavors,
+            defaultFlavor = dto.resolvedFlavors.firstOrNull() ?: "Standard",
+            servingsInfo = if (dto.servings > 0) "${dto.servings} Servings" else dto.resolvedWeight,
+            rating = dto.rating?.takeIf { it > 0.0 },
+            reviewCount = dto.resolvedReviewsCount,
+            inStock = stockCount > 0,
+            stockQuantity = stockCount,
+            tags = listOfNotNull(dto.badge.takeIf { it.isNotBlank() }, dto.category),
+            imageResId = com.example.R.drawable.img_prod_whey_1796144121751,
+            imageUrl = primaryImg,
+            galleryUrls = gallery,
+            description = dto.resolvedDescription,
+            benefits = dto.benefits,
             ingredients = dto.ingredients,
-            nutritionInfo = dto.nutritionInfo,
-            howToUse = dto.howToUse ?: fallback.howToUse,
-            flavorOptions = dto.flavorOptions?.takeIf { it.isNotEmpty() } ?: fallback.flavorOptions,
-            sizeOptions = dto.sizeOptions?.takeIf { it.isNotEmpty() } ?: fallback.sizeOptions,
-            isLaunchingOffer = dto.isLaunchingOffer,
-            isTrending = dto.isTrending,
-            isNew = dto.isNew
+            nutritionInfo = dto.resolvedNutritionInfo,
+            howToUse = dto.howToUse,
+            promoLabel = dto.badge.takeIf { it.isNotBlank() },
+            isBestseller = dto.featured,
+            isTrending = dto.featured || dto.deal,
+            isLaunchingOffer = dto.deal || dto.crazyDeal || dto.featured,
+            isNew = dto.newArrival || dto.isNewSnake
         )
     }
 
@@ -588,6 +643,9 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 isSearchActive = if (tab != AppTab.HOME) false else it.isSearchActive
             )
         }
+        if (tab == AppTab.HOME) {
+            syncAllFromVps(isManualRefresh = false)
+        }
     }
 
     fun toggleSearchActive(active: Boolean) {
@@ -612,10 +670,11 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
             sessionStore.recordRecentSearch(clean)
             // Query live product search API when available
             try {
-                val resp = withContext(Dispatchers.IO) { apiService.getProducts(search = clean) }
-                val remoteItems = resp.body()
+                val resp = withContext(Dispatchers.IO) { apiService.getProducts(search = clean, limit = 100) }
+                val remoteItems = resp.body()?.data?.filter { it.isActiveAndVisible }
                 if (resp.isSuccessful && !remoteItems.isNullOrEmpty()) {
-                    val mapped = remoteItems.mapIndexed { idx, dto -> mapRemoteProduct(dto, idx) }
+                    val brandMap = localInputs.value.brandLookupMap
+                    val mapped = remoteItems.map { dto -> mapRemoteProduct(dto, brandMap) }
                     localInputs.update { state ->
                         val mergedById = (state.liveProducts + mapped).associateBy { it.id }.values.toList()
                         state.copy(liveProducts = mergedById, isVpsCatalogLive = true)
@@ -681,17 +740,25 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 val reviewsResp = withContext(Dispatchers.IO) { apiService.getProductReviews(productId) }
                 val dto = detailResp.body()
                 if (detailResp.isSuccessful && dto != null) {
-                    val reviews = reviewsResp.body().orEmpty()
-                    val avgRating = if (reviews.isNotEmpty()) {
-                        reviews.map { it.rating }.average()
-                    } else dto.rating
-                    val reviewCount = if (reviews.isNotEmpty()) reviews.size else dto.reviewCount
+                    val revBody = reviewsResp.body()
+                    val reviews = revBody?.reviews.orEmpty()
+                    val avgRating = if ((revBody?.average ?: 0.0) > 0.0) revBody?.average
+                        else if (reviews.isNotEmpty()) reviews.map { it.rating }.average()
+                        else dto.rating
+                    val reviewCount = if ((revBody?.count ?: 0) > 0) revBody?.count ?: 0
+                        else if (reviews.isNotEmpty()) reviews.size
+                        else dto.resolvedReviewsCount
                     localInputs.update { state ->
-                        val updated = mapRemoteProduct(dto, 0).copy(
+                        val updated = mapRemoteProduct(dto, state.brandLookupMap).copy(
                             rating = avgRating,
                             reviewCount = reviewCount
                         )
-                        val nextList = state.liveProducts.map { if (it.id == productId) updated else it }
+                        val exists = state.liveProducts.any { it.id == productId }
+                        val nextList = if (exists) {
+                            state.liveProducts.map { if (it.id == productId) updated else it }
+                        } else {
+                            state.liveProducts + updated
+                        }
                         state.copy(liveProducts = nextList)
                     }
                 }
@@ -1049,7 +1116,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                         it.copy(
                             couponState = CouponValidationState(
                                 code = body.code.ifBlank { code },
-                                discountInr = body.discountInr.coerceAtLeast(0),
+                                discountInr = body.resolvedDiscountInr.coerceAtLeast(0),
                                 isValidating = false,
                                 isServerVerified = true,
                                 message = body.message.ifBlank { "Coupon $code verified by muscletonik.com!" }
@@ -1099,13 +1166,16 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             try {
                 val resp = withContext(Dispatchers.IO) { apiService.getOrders() }
-                val list = resp.body()
-                if (resp.isSuccessful && !list.isNullOrEmpty()) {
+                val raw = withContext(Dispatchers.IO) { resp.body()?.string() }
+                val list = if (resp.isSuccessful && !raw.isNullOrBlank()) {
+                    MuscleTonikJson.parseFlexibleList<RemoteOrderTrackResponse>(raw, "orders")
+                } else emptyList()
+                if (list.isNotEmpty()) {
                     val latest = list.first()
                     localInputs.update {
                         it.copy(
                             trackedOrder = TrackedOrderStatus(
-                                orderNumber = latest.orderNumber,
+                                orderNumber = latest.resolvedOrderNumber,
                                 statusLabel = latest.status,
                                 currentStep = latest.stepIndex.coerceIn(0, 3),
                                 estimatedDelivery = latest.estimatedDelivery,
@@ -1400,10 +1470,11 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 val body = resp.body()
                 if (resp.isSuccessful && body != null) {
-                    val authoritativeTotal = body.totalInr ?: snapshot.cartGrandTotalInr
+                    val authoritativeTotal = body.resolvedTotalInr ?: snapshot.cartGrandTotalInr
+                    val orderNum = body.resolvedOrderNumber.ifBlank { "MT-${System.currentTimeMillis() % 1000000}" }
                     repository.placeOrder(
                         OrderEntity(
-                            orderNumber = body.orderNumber,
+                            orderNumber = orderNum,
                             itemsSummary = body.itemsSummary ?: summary,
                             itemCount = snapshot.cartItemCount,
                             totalInr = authoritativeTotal,
@@ -1418,7 +1489,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                             openCheckoutStep = false,
                             couponState = CouponValidationState(),
                             trackedOrder = TrackedOrderStatus(
-                                orderNumber = body.orderNumber,
+                                orderNumber = orderNum,
                                 statusLabel = body.status.ifBlank { "Order Placed" },
                                 currentStep = body.stepIndex.coerceIn(0, 3),
                                 estimatedDelivery = body.estimatedDelivery.ifBlank { pinCheck.etaLabel },
@@ -1428,7 +1499,7 @@ class MuscleTonikViewModel(application: Application) : AndroidViewModel(applicat
                                 updatedAtLabel = body.updatedAt,
                                 sourceLabel = "Confirmed by muscletonik.com"
                             ),
-                            snackbarMessage = "Order ${body.orderNumber} confirmed by muscletonik.com!"
+                            snackbarMessage = "Order $orderNum confirmed by muscletonik.com!"
                         )
                     }
                 } else {

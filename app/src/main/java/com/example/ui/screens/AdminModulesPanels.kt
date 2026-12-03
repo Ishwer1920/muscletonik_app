@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,8 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
@@ -29,8 +34,8 @@ import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,21 +54,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.formatInr
 import com.example.network.AdminDailySalesPoint
 import com.example.network.AdminOrderDto
 import com.example.network.AdminProductUpsertRequest
+import com.example.network.RemoteLookupItemDto
 import com.example.network.RemoteProductDto
+import com.example.ui.components.ProductRemoteOrLocalImage
 import com.example.ui.theme.CoolGrey
 import com.example.ui.theme.DarkGraphite
 import com.example.ui.theme.DeepCharcoal
@@ -149,7 +159,7 @@ internal fun AdminSalesBarChart(
                     color = CoolGrey
                 )
             } else {
-                val maxVal = (points.maxOfOrNull { it.revenueInr } ?: 1).coerceAtLeast(1)
+                val maxVal = (points.maxOfOrNull { it.resolvedRevenue } ?: 1).coerceAtLeast(1)
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -160,7 +170,7 @@ internal fun AdminSalesBarChart(
                     val totalSpacing = spacing * (barCount - 1).coerceAtLeast(0)
                     val barWidth = ((size.width - totalSpacing) / barCount.coerceAtLeast(1)).coerceAtLeast(12f)
                     points.forEachIndexed { idx, pt ->
-                        val ratio = (pt.revenueInr.toFloat() / maxVal.toFloat()).coerceIn(0.05f, 1f)
+                        val ratio = (pt.resolvedRevenue.toFloat() / maxVal.toFloat()).coerceIn(0.05f, 1f)
                         val barH = size.height * ratio
                         val x = idx * (barWidth + spacing)
                         drawRoundRect(
@@ -183,7 +193,7 @@ internal fun AdminSalesBarChart(
                 ) {
                     points.forEach { pt ->
                         Text(
-                            text = pt.dayLabel,
+                            text = pt.resolvedDay,
                             style = MaterialTheme.typography.labelSmall,
                             color = CoolGrey
                         )
@@ -198,15 +208,19 @@ internal fun AdminSalesBarChart(
 internal fun AdminProductRowCard(
     product: RemoteProductDto,
     onEdit: () -> Unit,
+    onToggleActive: (Boolean) -> Unit,
     onAdjustStock: (Int) -> Unit,
-    onArchive: () -> Unit
+    onDelete: () -> Unit
 ) {
+    val stock = product.resolvedStock
+    val isActive = product.isActiveAndVisible
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = DarkGraphite,
         border = BorderStroke(
             1.dp,
-            if (product.stockQuantity <= 5) DiscountOrange.copy(alpha = 0.7f) else GraphiteBorder
+            if (stock <= 5) DiscountOrange.copy(alpha = 0.7f) else GraphiteBorder
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -216,14 +230,31 @@ internal fun AdminProductRowCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ElevatedGraphite)
+                        .border(1.dp, GraphiteBorder, RoundedCornerShape(12.dp))
+                ) {
+                    ProductRemoteOrLocalImage(
+                        imageUrl = product.resolvedPrimaryImage,
+                        fallbackResId = R.drawable.img_prod_whey_1796144121751,
+                        contentDescription = product.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "${product.brand} • ${product.category}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ElectricLime
+                        color = ElectricLime,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = product.name,
@@ -233,7 +264,7 @@ internal fun AdminProductRowCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${formatInr(product.priceInr)}  (MRP ${formatInr(product.mrpInr)}) • ${product.weightLabel}",
+                        text = "${formatInr(product.resolvedPriceInr)}  (MRP ${formatInr(product.resolvedMrpInr)}) • ${product.resolvedWeight}",
                         style = MaterialTheme.typography.bodySmall,
                         color = CoolGrey
                     )
@@ -242,8 +273,8 @@ internal fun AdminProductRowCard(
                     IconButton(onClick = onEdit, modifier = Modifier.testTag("admin_edit_product_${product.resolvedId}")) {
                         Icon(Icons.Outlined.Edit, contentDescription = "Edit product", tint = ElectricLime)
                     }
-                    IconButton(onClick = onArchive) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Archive product", tint = DiscountOrange)
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete product", tint = DiscountOrange)
                     }
                 }
             }
@@ -257,35 +288,47 @@ internal fun AdminProductRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Switch(
+                        checked = isActive,
+                        onCheckedChange = onToggleActive,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = InkBlack,
+                            checkedTrackColor = ElectricLime
+                        )
+                    )
+                    Text(
+                        text = if (isActive) "Active" else "Hidden",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (isActive) FreshGreen else CoolGrey
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(
                         Icons.Outlined.Inventory2,
                         contentDescription = null,
-                        tint = if (product.stockQuantity <= 5) DiscountOrange else FreshGreen,
+                        tint = if (stock <= 5) DiscountOrange else FreshGreen,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (product.stockQuantity == 0) "OUT OF STOCK" else "Stock: ${product.stockQuantity}",
+                        text = "$stock",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (product.stockQuantity <= 5) DiscountOrange else FreshGreen
+                        color = if (stock <= 5) DiscountOrange else FreshGreen
                     )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
-                        onClick = { if (product.stockQuantity > 0) onAdjustStock(product.stockQuantity - 1) },
-                        enabled = product.stockQuantity > 0,
+                        onClick = { if (stock > 0) onAdjustStock(stock - 1) },
+                        enabled = stock > 0,
                         border = BorderStroke(1.dp, GraphiteBorder),
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Icon(Icons.Outlined.Remove, contentDescription = "Decrease stock", tint = PureWhite, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Remove, contentDescription = "Decrease stock", tint = PureWhite, modifier = Modifier.size(15.dp))
                     }
                     OutlinedButton(
-                        onClick = { onAdjustStock(product.stockQuantity + 5) },
+                        onClick = { onAdjustStock(stock + 1) },
                         border = BorderStroke(1.dp, ElectricLime),
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Icon(Icons.Outlined.Add, contentDescription = "Add 5 stock", tint = ElectricLime, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text("5", color = ElectricLime, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Outlined.Add, contentDescription = "Increase stock", tint = ElectricLime, modifier = Modifier.size(15.dp))
                     }
                 }
             }
@@ -298,9 +341,9 @@ internal fun AdminOrderRowCard(
     order: AdminOrderDto,
     onUpdateStatus: (newStatus: String, courier: String?, tracking: String?) -> Unit
 ) {
-    var courier by remember(order.orderNumber) { mutableStateOf(order.courierName) }
-    var tracking by remember(order.orderNumber) { mutableStateOf(order.trackingNumber) }
-    val statusSteps = listOf("CONFIRMED", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED")
+    var courier by remember(order.resolvedId) { mutableStateOf(order.courierName) }
+    var tracking by remember(order.resolvedId) { mutableStateOf(order.trackingNumber) }
+    val statusSteps = listOf("CONFIRMED", "PROCESSING", "SHIPPED", "DELIVERED")
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -318,7 +361,7 @@ internal fun AdminOrderRowCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = order.orderNumber,
+                    text = order.resolvedOrderNumber,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black),
                     color = ElectricLime
                 )
@@ -327,7 +370,7 @@ internal fun AdminOrderRowCard(
                     color = ElevatedGraphite
                 ) {
                     Text(
-                        text = "${order.status} • ${order.paymentStatus}",
+                        text = "${order.status} • ${order.resolvedPaymentStatus}",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = PureWhite,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -335,7 +378,7 @@ internal fun AdminOrderRowCard(
                 }
             }
             Text(
-                text = "${order.customerName} (${order.customerPhone}) • ${formatInr(order.totalInr)}",
+                text = "${order.resolvedCustomerName} (${order.resolvedCustomerPhone}) • ${formatInr(order.resolvedTotalInr)}",
                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                 color = PureWhite
             )
@@ -371,7 +414,7 @@ internal fun AdminOrderRowCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                statusSteps.take(4).forEach { target ->
+                statusSteps.forEach { target ->
                     val isCurrent = order.status.equals(target, ignoreCase = true)
                     OutlinedButton(
                         onClick = { onUpdateStatus(target, courier, tracking) },
@@ -395,23 +438,22 @@ internal fun AdminOrderRowCard(
 @Composable
 internal fun AdminProductEditorDialog(
     initial: RemoteProductDto?,
+    brands: List<RemoteLookupItemDto>,
+    categories: List<RemoteLookupItemDto>,
     onDismiss: () -> Unit,
     onSave: (AdminProductUpsertRequest, Uri?) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    var brand by remember { mutableStateOf(initial?.brand.orEmpty()) }
-    var category by remember { mutableStateOf(initial?.category ?: "WHEY_PROTEIN") }
-    var priceText by remember { mutableStateOf(initial?.priceInr?.toString().orEmpty()) }
-    var mrpText by remember { mutableStateOf(initial?.mrpInr?.toString().orEmpty()) }
-    var stockText by remember { mutableStateOf((initial?.stockQuantity ?: 20).toString()) }
-    var weight by remember { mutableStateOf(initial?.weightLabel ?: "1 kg") }
-    var description by remember { mutableStateOf(initial?.description.orEmpty()) }
-    var isOffer by remember { mutableStateOf(initial?.isLaunchingOffer ?: false) }
-    var isTrending by remember { mutableStateOf(initial?.isTrending ?: false) }
-    var isNew by remember { mutableStateOf(initial?.isNew ?: true) }
+    var brand by remember { mutableStateOf(initial?.brand ?: brands.firstOrNull()?.id ?: "g4e") }
+    var category by remember { mutableStateOf(initial?.category ?: categories.firstOrNull()?.id ?: "whey-protein") }
+    var priceText by remember { mutableStateOf(initial?.resolvedPriceInr?.toString().orEmpty()) }
+    var mrpText by remember { mutableStateOf(initial?.resolvedMrpInr?.toString().orEmpty()) }
+    var stockText by remember { mutableStateOf((initial?.resolvedStock ?: 25).toString()) }
+    var weight by remember { mutableStateOf(initial?.resolvedWeight ?: "1 kg") }
+    var description by remember { mutableStateOf(initial?.resolvedDescription.orEmpty()) }
+    var isActive by remember { mutableStateOf(initial?.isActiveAndVisible ?: true) }
     var pickedImageUri by remember { mutableStateOf<Uri?>(null) }
 
-    // Zero-permission Android Photo Picker (Google Play Policy compliant)
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -425,17 +467,80 @@ internal fun AdminProductEditorDialog(
         textContentColor = PureWhite,
         title = {
             Text(
-                text = if (initial == null) "Create Product (Central DB)" else "Edit Product",
+                text = if (initial == null) "Quick Add Product" else "Edit Product",
                 fontWeight = FontWeight.Black
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name") }, singleLine = true, colors = adminFieldColors())
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true, colors = adminFieldColors(), modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = category, onValueChange = { category = it.uppercase() }, label = { Text("Category") }, singleLine = true, colors = adminFieldColors(), modifier = Modifier.weight(1f))
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Product Name") },
+                    singleLine = true,
+                    colors = adminFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (brands.isNotEmpty()) {
+                    Text("Brand", style = MaterialTheme.typography.labelSmall, color = CoolGrey)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(brands.take(15)) { b ->
+                            FilterChip(
+                                selected = brand.equals(b.id, ignoreCase = true),
+                                onClick = { brand = b.id },
+                                label = { Text(b.name, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ElectricLime,
+                                    selectedLabelColor = InkBlack,
+                                    containerColor = DeepCharcoal,
+                                    labelColor = PureWhite
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = brand,
+                        onValueChange = { brand = it },
+                        label = { Text("Brand Slug") },
+                        singleLine = true,
+                        colors = adminFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
+
+                if (categories.isNotEmpty()) {
+                    Text("Category", style = MaterialTheme.typography.labelSmall, color = CoolGrey)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(categories.take(15)) { c ->
+                            FilterChip(
+                                selected = category.equals(c.id, ignoreCase = true),
+                                onClick = { category = c.id },
+                                label = { Text(c.name, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ElectricLime,
+                                    selectedLabelColor = InkBlack,
+                                    containerColor = DeepCharcoal,
+                                    labelColor = PureWhite
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = category,
+                        onValueChange = { category = it },
+                        label = { Text("Category Slug") },
+                        singleLine = true,
+                        colors = adminFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
                         value = priceText,
@@ -465,8 +570,22 @@ internal fun AdminProductEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                OutlinedTextField(value = weight, onValueChange = { weight = it }, label = { Text("Weight / Size") }, singleLine = true, colors = adminFieldColors())
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, maxLines = 2, colors = adminFieldColors())
+                OutlinedTextField(
+                    value = weight,
+                    onValueChange = { weight = it },
+                    label = { Text("Weight / Size") },
+                    singleLine = true,
+                    colors = adminFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description") },
+                    maxLines = 2,
+                    colors = adminFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 OutlinedButton(
                     onClick = {
@@ -480,49 +599,45 @@ internal fun AdminProductEditorDialog(
                     Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, tint = ElectricLime)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (pickedImageUri != null) "Photo Selected (Ready to Upload)" else "Upload Product Image (Photo Picker)",
+                        text = if (pickedImageUri != null) "Photo Selected (Ready to Upload)" else "Pick Image from Gallery",
                         color = ElectricLime,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = isOffer, onCheckedChange = { isOffer = it }, colors = CheckboxDefaults.colors(checkedColor = ElectricLime, checkmarkColor = InkBlack))
-                        Text("Offer", style = MaterialTheme.typography.labelSmall, color = PureWhite)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = isTrending, onCheckedChange = { isTrending = it }, colors = CheckboxDefaults.colors(checkedColor = ElectricLime, checkmarkColor = InkBlack))
-                        Text("Trending", style = MaterialTheme.typography.labelSmall, color = PureWhite)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Switch(checked = isNew, onCheckedChange = { isNew = it }, colors = SwitchDefaults.colors(checkedThumbColor = InkBlack, checkedTrackColor = ElectricLime))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("New", style = MaterialTheme.typography.labelSmall, color = PureWhite)
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Visible on Website & App", style = MaterialTheme.typography.bodySmall, color = PureWhite)
+                    Switch(
+                        checked = isActive,
+                        onCheckedChange = { isActive = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = InkBlack, checkedTrackColor = ElectricLime)
+                    )
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val price = priceText.toIntOrNull() ?: 0
-                    val mrp = (mrpText.toIntOrNull() ?: price).coerceAtLeast(price)
+                    val price = (priceText.toDoubleOrNull() ?: 0.0)
+                    val mrp = (mrpText.toDoubleOrNull() ?: price).coerceAtLeast(price)
                     val stock = (stockText.toIntOrNull() ?: 0).coerceAtLeast(0)
                     onSave(
                         AdminProductUpsertRequest(
                             name = name.trim(),
-                            brand = brand.trim().ifBlank { "Muscle Tonik" },
-                            category = category.trim().ifBlank { "WHEY_PROTEIN" },
-                            priceInr = price,
-                            mrpInr = mrp,
-                            stockQuantity = stock,
-                            weightLabel = weight.trim(),
-                            description = description.trim(),
-                            isLaunchingOffer = isOffer,
-                            isTrending = isTrending,
-                            isNew = isNew,
-                            imageUrl = initial?.imageUrl
+                            brand = brand.trim().ifBlank { "g4e" },
+                            category = category.trim().ifBlank { "whey-protein" },
+                            price = price,
+                            oldPrice = mrp,
+                            stock = stock,
+                            weight = weight.trim(),
+                            desc = description.trim(),
+                            status = if (isActive) "active" else "hidden",
+                            hidden = !isActive,
+                            images = initial?.resolvedGallery?.take(1) ?: emptyList()
                         ),
                         pickedImageUri
                     )

@@ -263,6 +263,32 @@ object PincodeValidator {
     }
 }
 
+fun normalizeMediaUrl(url: String?): String? {
+    val trimmed = url?.trim()
+    if (trimmed.isNullOrEmpty()) return null
+    return when {
+        trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+        trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+        trimmed.startsWith("//") -> "https:$trimmed"
+        trimmed.startsWith("/") -> "https://muscletonik.com$trimmed"
+        else -> "https://muscletonik.com/$trimmed"
+    }
+}
+
+data class LookupItem(
+    val id: String,
+    val name: String
+)
+
+data class ProductReviewItem(
+    val id: String,
+    val authorName: String,
+    val rating: Int,
+    val comment: String,
+    val verifiedPurchase: Boolean,
+    val createdAt: String
+)
+
 fun formatInr(amount: Int): String {
     val negative = amount < 0
     val str = kotlin.math.abs(amount).toString()

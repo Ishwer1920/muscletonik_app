@@ -98,6 +98,7 @@ import com.example.R
 import com.example.data.AppTab
 import com.example.data.Product
 import com.example.data.formatInr
+import com.example.data.normalizeMediaUrl
 import com.example.ui.theme.BottomNavBorder
 import com.example.ui.theme.BottomNavDark
 import com.example.ui.theme.CoolGrey
@@ -132,9 +133,10 @@ fun ProductRemoteOrLocalImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
-    if (!imageUrl.isNullOrBlank() && imageUrl.startsWith("https://")) {
+    val normalized = normalizeMediaUrl(imageUrl)
+    if (!normalized.isNullOrBlank()) {
         AsyncImage(
-            model = imageUrl,
+            model = normalized,
             contentDescription = contentDescription,
             placeholder = painterResource(id = fallbackResId),
             error = painterResource(id = fallbackResId),
@@ -142,12 +144,18 @@ fun ProductRemoteOrLocalImage(
             modifier = modifier
         )
     } else {
-        Image(
-            painter = painterResource(id = fallbackResId),
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            modifier = modifier
-        )
+        Box(
+            modifier = modifier.background(ElevatedGraphite),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = fallbackResId),
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                alpha = 0.72f,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
