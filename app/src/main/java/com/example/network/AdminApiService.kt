@@ -162,7 +162,6 @@ data class AdminToggleRequest(
     @Json(name = "active") val active: Boolean
 )
 
-@JsonClass(generateAdapter = true)
 data class AdminOrderDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @FlexibleId @Json(name = "_id") val mongoId: String = "",
@@ -202,7 +201,6 @@ data class AdminOrderStatusUpdateRequest(
     @Json(name = "note") val note: String? = null
 )
 
-@JsonClass(generateAdapter = true)
 data class AdminCustomerDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @FlexibleId @Json(name = "_id") val mongoId: String = "",
@@ -219,7 +217,6 @@ data class AdminCustomerDto(
     val resolvedName: String get() = fullName.ifBlank { name }.ifBlank { email }
 }
 
-@JsonClass(generateAdapter = true)
 data class AdminCouponDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @FlexibleId @Json(name = "_id") val mongoId: String = "",
@@ -242,7 +239,6 @@ data class AdminCouponUpsertRequest(
     @Json(name = "active") val active: Boolean = true
 )
 
-@JsonClass(generateAdapter = true)
 data class AdminAlertDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @FlexibleId @Json(name = "_id") val mongoId: String = "",

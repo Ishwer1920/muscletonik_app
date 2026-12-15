@@ -5,10 +5,11 @@ import com.squareup.moshi.FromJson
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
+import com.squareup.moshi.JsonQualifier
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.Qualifier
+import com.squareup.moshi.ToJson
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.runBlocking
@@ -152,7 +153,6 @@ data class UpdateProfileRequest(
     @Json(name = "pincode") val pincode: String? = null
 )
 
-@JsonClass(generateAdapter = true)
 data class RemoteUserDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @FlexibleId @Json(name = "_id") val mongoId: String = "",
@@ -303,7 +303,6 @@ data class MemberPassResponse(
     @Json(name = "status") val status: String = "Active"
 )
 
-@JsonClass(generateAdapter = true)
 data class RemoteNotificationDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @Json(name = "title") val title: String = "",
@@ -317,7 +316,6 @@ data class RemoteNotificationDto(
     @Json(name = "order_number") val orderNumber: String? = null
 )
 
-@JsonClass(generateAdapter = true)
 data class RemoteBannerDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @FlexibleId @Json(name = "_id") val mongoId: String = "",
@@ -381,7 +379,6 @@ data class CatalogBannersEnvelope(
     @Json(name = "slideshowSettings") val slideshowSettings: SlideshowSettingsDto? = null
 )
 
-@JsonClass(generateAdapter = true)
 data class RemoteLookupItemDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @Json(name = "name") val name: String = "",
@@ -395,7 +392,6 @@ data class CatalogLookupsResponse(
     @Json(name = "brands") val brands: List<RemoteLookupItemDto> = emptyList()
 )
 
-@JsonClass(generateAdapter = true)
 data class RemoteProductReviewDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @Json(name = "author_name") val authorName: String = "",
@@ -429,7 +425,6 @@ data class RemoteFlavorDto(
     @Json(name = "image") val image: String = ""
 )
 
-@JsonClass(generateAdapter = true)
 data class RemoteProductDto(
     @FlexibleId @Json(name = "id") val id: String = "",
     @FlexibleId @Json(name = "_id") val mongoId: String = "",
