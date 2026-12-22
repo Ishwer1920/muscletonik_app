@@ -14,6 +14,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -22,6 +24,13 @@ import javax.crypto.spec.GCMParameterSpec
 
 private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "muscletonik_secure_session_prefs"
+)
+
+data class SavedWebAccount(
+    val identifier: String,
+    val fullName: String,
+    val roleLabel: String = "Member",
+    val syncedViaWebManager: Boolean = false
 )
 
 data class StoredSession(
@@ -42,7 +51,8 @@ data class StoredSession(
     val city: String = "Jalandhar",
     val state: String = "Punjab",
     val pincode: String = "144003",
-    val recentSearches: List<String> = emptyList()
+    val recentSearches: List<String> = emptyList(),
+    val savedAccounts: List<SavedWebAccount> = emptyList()
 )
 
 /**
@@ -120,6 +130,7 @@ class SessionStore(private val context: Context) {
     private object Keys {
         val ENCRYPTED_ACCESS_TOKEN = stringPreferencesKey("enc_access_token")
         val ENCRYPTED_REFRESH_TOKEN = stringPreferencesKey("enc_refresh_token")
+        val ENCRYPTED_SESSION_COOKIES = stringPreferencesKey("enc_session_cookies")
         val IS_SIGNED_IN = booleanPreferencesKey("is_signed_in")
         val IS_VPS_VERIFIED = booleanPreferencesKey("is_vps_verified")
         val USER_ROLE = stringPreferencesKey("user_role")
@@ -136,18 +147,21 @@ class SessionStore(private val context: Context) {
         val STATE = stringPreferencesKey("state")
         val PINCODE = stringPreferencesKey("pincode")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+        val ENCRYPTED_SAVED_ACCOUNTS = stringPreferencesKey("enc_saved_accounts")
     }
 
     val sessionFlow: Flow<StoredSession> = context.sessionDataStore.data.map { prefs ->
         val decryptedToken = SecureTokenCipher.decrypt(prefs[Keys.ENCRYPTED_ACCESS_TOKEN].orEmpty())
         val decryptedRefresh = SecureTokenCipher.decrypt(prefs[Keys.ENCRYPTED_REFRESH_TOKEN].orEmpty())
+        val decryptedCookies = SecureTokenCipher.decrypt(prefs[Keys.ENCRYPTED_SESSION_COOKIES].orEmpty())
+        val hasCredential = decryptedToken.isNotBlank() || decryptedCookies.isNotBlank()
         val rawSearches = prefs[Keys.RECENT_SEARCHES].orEmpty()
         val recentList = if (rawSearches.isBlank()) {
             emptyList()
         } else {
             rawSearches.split("|").map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(6)
         }
-        val isVerifiedSession = (prefs[Keys.IS_VPS_VERIFIED] ?: false) && decryptedToken.isNotBlank()
+        val isVerifiedSession = (prefs[Keys.IS_VPS_VERIFIED] ?: false) && hasCredential
         val role = if (isVerifiedSession) UserRole.fromApi(prefs[Keys.USER_ROLE]) else UserRole.CUSTOMER
         val permissions = if (isVerifiedSession) {
             prefs[Keys.USER_PERMISSIONS].orEmpty()
@@ -162,7 +176,7 @@ class SessionStore(private val context: Context) {
         StoredSession(
             accessToken = decryptedToken,
             refreshToken = decryptedRefresh,
-            isSignedIn = (prefs[Keys.IS_SIGNED_IN] ?: false) && decryptedToken.isNotBlank(),
+            isSignedIn = (prefs[Keys.IS_SIGNED_IN] ?: false) && hasCredential,
             isVpsVerifiedSession = isVerifiedSession,
             role = role,
             permissions = permissions,
@@ -177,8 +191,51 @@ class SessionStore(private val context: Context) {
             city = prefs[Keys.CITY] ?: "Jalandhar",
             state = prefs[Keys.STATE] ?: "Punjab",
             pincode = prefs[Keys.PINCODE] ?: "144003",
-            recentSearches = recentList
+            recentSearches = recentList,
+            savedAccounts = parseSavedAccounts(
+                SecureTokenCipher.decrypt(prefs[Keys.ENCRYPTED_SAVED_ACCOUNTS].orEmpty())
+            )
         )
+    }
+
+    private fun parseSavedAccounts(rawJson: String): List<SavedWebAccount> {
+        if (rawJson.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(rawJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("identifier").trim()
+                    if (id.isNotBlank()) {
+                        add(
+                            SavedWebAccount(
+                                identifier = id,
+                                fullName = obj.optString("fullName").ifBlank { "Muscle Tonik Member" },
+                                roleLabel = obj.optString("roleLabel").ifBlank { "Member" },
+                                syncedViaWebManager = obj.optBoolean("syncedViaWebManager", false)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun serializeSavedAccounts(accounts: List<SavedWebAccount>): String {
+        val arr = JSONArray()
+        accounts.distinctBy { it.identifier.lowercase() }.take(8).forEach { acct ->
+            arr.put(
+                JSONObject().apply {
+                    put("identifier", acct.identifier)
+                    put("fullName", acct.fullName)
+                    put("roleLabel", acct.roleLabel)
+                    put("syncedViaWebManager", acct.syncedViaWebManager)
+                }
+            )
+        }
+        return arr.toString()
     }
 
     suspend fun getAccessToken(): String {
@@ -189,6 +246,29 @@ class SessionStore(private val context: Context) {
     suspend fun getRefreshToken(): String {
         val encrypted = context.sessionDataStore.data.first()[Keys.ENCRYPTED_REFRESH_TOKEN].orEmpty()
         return SecureTokenCipher.decrypt(encrypted)
+    }
+
+    suspend fun getStoredCookiesJson(): String {
+        val encrypted = context.sessionDataStore.data.first()[Keys.ENCRYPTED_SESSION_COOKIES].orEmpty()
+        return SecureTokenCipher.decrypt(encrypted)
+    }
+
+    suspend fun saveStoredCookiesJson(rawJson: String) {
+        val encrypted = if (rawJson.isBlank()) "" else SecureTokenCipher.encrypt(rawJson)
+        context.sessionDataStore.edit { prefs ->
+            if (encrypted.isBlank()) {
+                prefs.remove(Keys.ENCRYPTED_SESSION_COOKIES)
+            } else {
+                prefs[Keys.ENCRYPTED_SESSION_COOKIES] = encrypted
+            }
+        }
+    }
+
+    suspend fun hasActiveSessionCredential(): Boolean {
+        val prefs = context.sessionDataStore.data.first()
+        val token = SecureTokenCipher.decrypt(prefs[Keys.ENCRYPTED_ACCESS_TOKEN].orEmpty())
+        val cookies = SecureTokenCipher.decrypt(prefs[Keys.ENCRYPTED_SESSION_COOKIES].orEmpty())
+        return token.isNotBlank() || cookies.isNotBlank()
     }
 
     suspend fun updateTokens(accessToken: String, refreshToken: String?) {
@@ -212,6 +292,7 @@ class SessionStore(private val context: Context) {
         accessToken: String,
         refreshToken: String? = null,
         isVpsVerified: Boolean,
+        hasCookieSession: Boolean = false,
         role: UserRole = UserRole.CUSTOMER,
         permissions: Set<String> = emptySet(),
         email: String,
@@ -224,15 +305,20 @@ class SessionStore(private val context: Context) {
     ) {
         val encrypted = SecureTokenCipher.encrypt(accessToken)
         val encryptedRefresh = refreshToken?.takeIf { it.isNotBlank() }?.let { SecureTokenCipher.encrypt(it) }.orEmpty()
+        val hasCred = encrypted.isNotBlank() || hasCookieSession
         context.sessionDataStore.edit { prefs ->
-            prefs[Keys.ENCRYPTED_ACCESS_TOKEN] = encrypted
+            if (encrypted.isNotBlank()) {
+                prefs[Keys.ENCRYPTED_ACCESS_TOKEN] = encrypted
+            } else {
+                prefs.remove(Keys.ENCRYPTED_ACCESS_TOKEN)
+            }
             if (encryptedRefresh.isNotBlank()) {
                 prefs[Keys.ENCRYPTED_REFRESH_TOKEN] = encryptedRefresh
             }
-            prefs[Keys.IS_SIGNED_IN] = encrypted.isNotBlank()
-            prefs[Keys.IS_VPS_VERIFIED] = isVpsVerified && encrypted.isNotBlank()
-            prefs[Keys.USER_ROLE] = if (isVpsVerified) role.apiValue else UserRole.CUSTOMER.apiValue
-            prefs[Keys.USER_PERMISSIONS] = if (isVpsVerified) permissions.joinToString(",") else ""
+            prefs[Keys.IS_SIGNED_IN] = hasCred
+            prefs[Keys.IS_VPS_VERIFIED] = isVpsVerified && hasCred
+            prefs[Keys.USER_ROLE] = if (isVpsVerified && hasCred) role.apiValue else UserRole.CUSTOMER.apiValue
+            prefs[Keys.USER_PERMISSIONS] = if (isVpsVerified && hasCred) permissions.joinToString(",") else ""
             prefs[Keys.EMAIL] = email
             prefs[Keys.FULL_NAME] = fullName
             prefs[Keys.PHONE] = phone
@@ -242,6 +328,43 @@ class SessionStore(private val context: Context) {
             }
             prefs[Keys.TIER] = tier
             prefs[Keys.REWARD_POINTS] = rewardPoints
+
+            val primaryId = email.ifBlank { phone }.trim()
+            if (primaryId.isNotBlank() && hasCred) {
+                val existing = parseSavedAccounts(
+                    SecureTokenCipher.decrypt(prefs[Keys.ENCRYPTED_SAVED_ACCOUNTS].orEmpty())
+                ).filterNot { it.identifier.equals(primaryId, ignoreCase = true) }
+                val updated = listOf(
+                    SavedWebAccount(
+                        identifier = primaryId,
+                        fullName = fullName.ifBlank { "Muscle Tonik Member" },
+                        roleLabel = role.displayName,
+                        syncedViaWebManager = true
+                    )
+                ) + existing
+                val encAccounts = SecureTokenCipher.encrypt(serializeSavedAccounts(updated))
+                if (encAccounts.isNotBlank()) {
+                    prefs[Keys.ENCRYPTED_SAVED_ACCOUNTS] = encAccounts
+                }
+            }
+        }
+    }
+
+    suspend fun removeSavedAccount(identifier: String) {
+        val clean = identifier.trim()
+        if (clean.isBlank()) return
+        context.sessionDataStore.edit { prefs ->
+            val remaining = parseSavedAccounts(
+                SecureTokenCipher.decrypt(prefs[Keys.ENCRYPTED_SAVED_ACCOUNTS].orEmpty())
+            ).filterNot { it.identifier.equals(clean, ignoreCase = true) }
+            if (remaining.isEmpty()) {
+                prefs.remove(Keys.ENCRYPTED_SAVED_ACCOUNTS)
+            } else {
+                val enc = SecureTokenCipher.encrypt(serializeSavedAccounts(remaining))
+                if (enc.isNotBlank()) {
+                    prefs[Keys.ENCRYPTED_SAVED_ACCOUNTS] = enc
+                }
+            }
         }
     }
 
@@ -324,6 +447,7 @@ class SessionStore(private val context: Context) {
         context.sessionDataStore.edit { prefs ->
             prefs.remove(Keys.ENCRYPTED_ACCESS_TOKEN)
             prefs.remove(Keys.ENCRYPTED_REFRESH_TOKEN)
+            prefs.remove(Keys.ENCRYPTED_SESSION_COOKIES)
             prefs.remove(Keys.PASS_TOKEN)
             prefs.remove(Keys.USER_ROLE)
             prefs.remove(Keys.USER_PERMISSIONS)

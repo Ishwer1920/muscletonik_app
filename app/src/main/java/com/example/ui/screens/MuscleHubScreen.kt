@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.SealVerificationResult
 import com.example.ui.MuscleTonikUiState
+import com.example.ui.components.MuscleTonikLogoMark
 import com.example.ui.components.MuscleTonikQrCanvas
 import com.example.ui.components.ScallopedMemberAvatar
 import com.example.ui.theme.CoolGrey
@@ -150,18 +151,24 @@ fun MuscleHubScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        tint = VerifiedBlue,
-                        modifier = Modifier.size(28.dp)
-                    )
+                    MuscleTonikLogoMark(size = 40.dp, cornerRadius = 11.dp)
                     Column {
-                        Text(
-                            text = "MUSCLE HUB",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
-                            color = PureWhite
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "MUSCLE HUB",
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
+                                color = PureWhite
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = "Verified Muscle Tonik Hub",
+                                tint = VerifiedBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Text(
                             text = "Account • Seal Verifier • Digital QR Pass",
                             style = MaterialTheme.typography.bodySmall,
@@ -527,6 +534,27 @@ fun MuscleHubScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MuscleTonikLogoMark(size = 24.dp, cornerRadius = 6.dp)
+                            Text(
+                                text = "MUSCLE TONIK MEMBER PASS",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = ElectricLime
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically

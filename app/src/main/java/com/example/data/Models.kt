@@ -29,8 +29,8 @@ enum class UserRole(val apiValue: String, val displayName: String) {
             if (raw.isNullOrBlank()) return CUSTOMER
             val normalized = raw.trim().uppercase()
             return when (normalized) {
-                "ADMIN", "SUPERUSER" -> SUPER_ADMIN
-                "STAFF" -> STAFF
+                "ADMIN", "SUPERUSER", "SUPER_ADMIN" -> SUPER_ADMIN
+                "MANAGER", "STAFF" -> STAFF
                 else -> entries.firstOrNull { it.apiValue == normalized } ?: CUSTOMER
             }
         }
@@ -266,11 +266,15 @@ object PincodeValidator {
 fun normalizeMediaUrl(url: String?): String? {
     val trimmed = url?.trim()
     if (trimmed.isNullOrEmpty()) return null
+    val lower = trimmed.lowercase()
+    if (lower.startsWith("javascript:") || lower.startsWith("data:") || lower.startsWith("file:")) {
+        return null
+    }
     return when {
-        trimmed.startsWith("https://", ignoreCase = true) -> trimmed
-        trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+        lower.startsWith("https://") -> trimmed
+        lower.startsWith("http://") -> trimmed
         trimmed.startsWith("//") -> "https:$trimmed"
-        trimmed.startsWith("/") -> "https://muscletonik.com$trimmed"
+        trimmed.startsWith("/") -> "https://api.muscletonik.com$trimmed"
         else -> "https://muscletonik.com/$trimmed"
     }
 }

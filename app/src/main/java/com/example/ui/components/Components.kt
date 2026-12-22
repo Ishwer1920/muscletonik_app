@@ -160,6 +160,39 @@ fun ProductRemoteOrLocalImage(
 }
 
 /**
+ * Official Muscle Tonik emblem fetched from muscletonik.com, rendered in a crisp
+ * rounded white badge with subtle electric-lime edge so it stands out on dark surfaces.
+ */
+@Composable
+fun MuscleTonikLogoMark(
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    cornerRadius: Dp = 10.dp,
+    showLimeBorder: Boolean = true
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(PureWhite)
+            .then(
+                if (showLimeBorder) Modifier.border(1.2.dp, ElectricLime.copy(alpha = 0.85f), shape)
+                else Modifier
+            )
+            .padding((size.value * 0.08f).dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.logo_muscle_tonik_official),
+            contentDescription = "Muscle Tonik Official Logo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+/**
  * Premium Deep Charcoal Top Navigation Header with remote-manageable animated announcement strip,
  * Hamburger menu, Muscle Tonik logo + Lime brand wordmark, Search & Notification controls.
  */
@@ -262,24 +295,17 @@ fun MuscleTonikTopHeader(
                 )
             }
 
-            // Center Brand Emblem + MUSCLE TONIK Wordmark
+            // Center Official Muscle Tonik Logo + MUSCLE TONIK Wordmark
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onLogoClick)
                     .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .testTag("top_brand_logo")
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_icon_muscletonik_1796144124750),
-                    contentDescription = "Muscle Tonik Logo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, ElectricLime, CircleShape)
-                )
+                MuscleTonikLogoMark(size = 36.dp, cornerRadius = 10.dp)
                 Text(
                     text = buildAnnotatedString {
                         withStyle(

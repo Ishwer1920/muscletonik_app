@@ -66,6 +66,7 @@ import com.example.network.AdminCouponUpsertRequest
 import com.example.network.RemoteProductDto
 import com.example.ui.AdminSectionTab
 import com.example.ui.AdminViewModel
+import com.example.ui.components.MuscleTonikLogoMark
 import com.example.ui.theme.CoolGrey
 import com.example.ui.theme.DarkGraphite
 import com.example.ui.theme.DeepCharcoal
@@ -111,7 +112,7 @@ fun AdminDashboardOverlay(
                 IconButton(onClick = onClose, modifier = Modifier.testTag("admin_close_button")) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Exit Admin", tint = PureWhite)
                 }
-                Icon(Icons.Outlined.AdminPanelSettings, contentDescription = null, tint = ElectricLime)
+                MuscleTonikLogoMark(size = 34.dp, cornerRadius = 9.dp)
                 Column {
                     Text(
                         text = "MUSCLE TONIK ADMIN",
@@ -187,7 +188,7 @@ fun AdminDashboardOverlay(
                             color = PureWhite
                         )
                         Text(
-                            text = state.authError ?: "Your account could not be verified as an administrator on https://muscletonik.com/api/admin/me.",
+                            text = state.authError ?: "Your account could not be verified as an administrator on api.muscletonik.com.",
                             style = MaterialTheme.typography.bodySmall,
                             color = CoolGrey
                         )

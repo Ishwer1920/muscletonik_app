@@ -66,18 +66,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.auth.WebCredentialSyncHelper
 import com.example.data.AppTab
 import com.example.data.SupplementCategory
 import com.example.data.TrainingGoal
 import com.example.ui.MuscleTonikUiState
 import com.example.ui.MuscleTonikViewModel
 import com.example.ui.components.MuscleTonikBottomBar
+import com.example.ui.components.MuscleTonikLogoMark
 import com.example.ui.components.MuscleTonikTopHeader
 import com.example.ui.screens.AdminDashboardOverlay
 import com.example.ui.screens.AlertsScreen
@@ -120,12 +123,25 @@ fun MuscleTonikApp(
     viewModel: MuscleTonikViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.onAppForegrounded()
+    }
+
+    LaunchedEffect(uiState.authUi.pendingSaveCredential) {
+        val pending = uiState.authUi.pendingSaveCredential
+        if (pending != null) {
+            viewModel.consumePendingSaveCredential()
+            WebCredentialSyncHelper.saveLoginToPasswordManager(
+                activityContext = context,
+                identifier = pending.first,
+                password = pending.second
+            )
+        }
     }
 
     LaunchedEffect(uiState.snackbarMessage) {
@@ -291,12 +307,19 @@ fun MuscleTonikApp(
             ) {
                 AuthOverlay(
                     authUi = uiState.authUi,
+                    savedAccounts = uiState.savedAccounts,
                     onClose = viewModel::closeAuthSheet,
                     onSignInPassword = viewModel::signInWithPassword,
                     onRegister = viewModel::registerAccount,
                     onRequestOtp = viewModel::requestOtp,
                     onVerifyOtp = viewModel::verifyOtp,
-                    onForgotPassword = viewModel::requestPasswordReset
+                    onResetOtpFlow = viewModel::resetOtpFlow,
+                    onForgotPassword = viewModel::requestPasswordReset,
+                    onVerifyForgotOtp = viewModel::verifyPasswordResetOtp,
+                    onConfirmForgotReset = viewModel::confirmPasswordReset,
+                    onResetForgotFlow = viewModel::resetForgotFlow,
+                    onRemoveSavedAccount = viewModel::removeSavedAccount,
+                    onClearFeedback = viewModel::clearAuthFeedback
                 )
             }
 
@@ -339,28 +362,32 @@ private fun MuscleTonikDrawerContent(
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState())
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(DarkGraphite)
                     .statusBarsPadding()
                     .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "MUSCLE TONIK",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                    color = ElectricLime
-                )
-                Text(
-                    text = if (uiState.memberProfile.isSignedIn) {
-                        "${uiState.memberProfile.fullName} • Synced"
-                    } else {
-                        "FUEL YOUR FITNESS. OWN YOUR JOURNEY."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CoolGrey
-                )
+                MuscleTonikLogoMark(size = 44.dp, cornerRadius = 12.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "MUSCLE TONIK",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                        color = ElectricLime
+                    )
+                    Text(
+                        text = if (uiState.memberProfile.isSignedIn) {
+                            "${uiState.memberProfile.fullName} • Synced"
+                        } else {
+                            "FUEL YOUR FITNESS. OWN YOUR JOURNEY."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CoolGrey
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))

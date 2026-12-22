@@ -3,6 +3,7 @@ package com.example.network
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -13,6 +14,7 @@ import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
+import retrofit2.http.PartMap
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -110,9 +112,12 @@ data class AdminProductUpsertRequest(
     @Json(name = "category") val category: String,
     @Json(name = "price") val price: Double,
     @Json(name = "oldPrice") val oldPrice: Double,
+    @Json(name = "sellingPrice") val sellingPrice: Double = price,
+    @Json(name = "mrp") val mrp: Double = oldPrice,
     @Json(name = "stock") val stock: Int,
     @Json(name = "weight") val weight: String = "",
     @Json(name = "desc") val desc: String = "",
+    @Json(name = "description") val description: String = desc,
     @Json(name = "status") val status: String = "active",
     @Json(name = "hidden") val hidden: Boolean = false,
     @Json(name = "featured") val featured: Boolean = false,
@@ -120,6 +125,14 @@ data class AdminProductUpsertRequest(
     @Json(name = "newArrival") val newArrival: Boolean = true,
     @Json(name = "images") val images: List<String> = emptyList()
 )
+
+data class AdminProductMutationResponse(
+    @Json(name = "product") val product: RemoteProductDto? = null,
+    @Json(name = "name") val name: String = "",
+    @Json(name = "message") val message: String = ""
+) {
+    val resolvedName: String get() = product?.name?.takeIf { it.isNotBlank() } ?: name
+}
 
 @JsonClass(generateAdapter = true)
 data class AdminProductStatusRequest(
@@ -276,25 +289,44 @@ interface MuscleTonikAdminApiService {
     suspend fun getTaxonomy(): Response<AdminTaxonomyResponse>
 
     @GET("admin/products")
-    suspend fun getAdminProducts(@Query("search") search: String? = null): Response<ResponseBody>
+    suspend fun getAdminProducts(
+        @Query("page") page: Int? = 1,
+        @Query("limit") limit: Int? = 100,
+        @Query("search") search: String? = null
+    ): Response<ResponseBody>
+
+    @Multipart
+    @POST("admin/products")
+    suspend fun createProductMultipart(
+        @PartMap fields: Map<String, @JvmSuppressWildcards RequestBody>,
+        @Part image: MultipartBody.Part? = null
+    ): Response<AdminProductMutationResponse>
+
+    @Multipart
+    @PATCH("admin/products/{id}")
+    suspend fun updateProductMultipart(
+        @Path("id") id: String,
+        @PartMap fields: Map<String, @JvmSuppressWildcards RequestBody>,
+        @Part image: MultipartBody.Part? = null
+    ): Response<AdminProductMutationResponse>
 
     @POST("admin/products")
-    suspend fun createProduct(@Body request: AdminProductUpsertRequest): Response<RemoteProductDto>
+    suspend fun createProduct(@Body request: AdminProductUpsertRequest): Response<AdminProductMutationResponse>
 
-    @PUT("admin/products/{id}")
+    @PATCH("admin/products/{id}")
     suspend fun updateProduct(
         @Path("id") id: String,
         @Body request: AdminProductUpsertRequest
-    ): Response<RemoteProductDto>
+    ): Response<AdminProductMutationResponse>
 
     @DELETE("admin/products/{id}")
     suspend fun archiveProduct(@Path("id") id: String): Response<BasicMessageResponse>
 
-    @PATCH("admin/products/{id}/status")
+    @PATCH("admin/products/{id}")
     suspend fun updateProductStatus(
         @Path("id") id: String,
         @Body request: AdminProductStatusRequest
-    ): Response<RemoteProductDto>
+    ): Response<AdminProductMutationResponse>
 
     @GET("admin/inventory")
     suspend fun getInventory(): Response<ResponseBody>
@@ -303,7 +335,7 @@ interface MuscleTonikAdminApiService {
     suspend fun adjustStock(
         @Path("id") productId: String,
         @Body request: AdminStockAdjustRequest
-    ): Response<RemoteProductDto>
+    ): Response<AdminProductMutationResponse>
 
     @Multipart
     @POST("admin/uploads/products")
@@ -323,11 +355,10 @@ interface MuscleTonikAdminApiService {
     @POST("admin/banners")
     suspend fun createBanner(@Body request: AdminBannerUpsertRequest): Response<RemoteBannerDto>
 
-    @PATCH("admin/banners/{id}")
+    @PATCH("admin/banners/{id}/toggle")
     suspend fun toggleBanner(
-        @Path("id") id: String,
-        @Body request: AdminToggleRequest
-    ): Response<RemoteBannerDto>
+        @Path("id") id: String
+    ): Response<ResponseBody>
 
     @GET("orders/admin")
     suspend fun getAdminOrders(@Query("status") status: String? = null): Response<ResponseBody>
@@ -353,9 +384,8 @@ interface MuscleTonikAdminApiService {
     @POST("admin/alerts")
     suspend fun broadcastAlert(@Body request: AdminBroadcastRequest): Response<BasicMessageResponse>
 
-    @PATCH("admin/alerts/{id}")
+    @PATCH("admin/alerts/{id}/toggle")
     suspend fun toggleAlert(
-        @Path("id") id: String,
-        @Body request: AdminToggleRequest
-    ): Response<AdminAlertDto>
+        @Path("id") id: String
+    ): Response<ResponseBody>
 }

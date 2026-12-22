@@ -22,6 +22,7 @@ import com.example.network.AdminStockAdjustRequest
 import com.example.network.AdminToggleRequest
 import com.example.network.MuscleTonikJson
 import com.example.network.MuscleTonikNetwork
+import com.example.network.PersistentCookieJar
 import com.example.network.RemoteBannerDto
 import com.example.network.RemoteLookupItemDto
 import com.example.network.RemoteProductDto
@@ -32,9 +33,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 
 enum class AdminSectionTab(val label: String) {
     OVERVIEW("Dashboard"),
@@ -68,7 +72,9 @@ data class AdminDashboardUiState(
 class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     private val sessionStore = SessionStore(application)
+    private val cookieJar = PersistentCookieJar.getInstance(sessionStore)
     private val adminApi = MuscleTonikNetwork.createAdminService(
+        cookieJar = cookieJar,
         tokenProvider = { sessionStore.getAccessToken() },
         refreshTokenProvider = { sessionStore.getRefreshToken() },
         onTokensRefreshed = { access, refresh -> sessionStore.updateTokens(access, refresh) },
@@ -148,7 +154,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isVerifyingAuth = false,
                         isServerAuthorized = false,
-                        authError = "Cannot reach https://muscletonik.com/api/admin/me. Live server authorization is required."
+                        authError = "Cannot reach api.muscletonik.com/api/admin/me. Live server authorization is required."
                     )
                 }
             }
@@ -237,49 +243,73 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true) }
             try {
-                var finalImages = request.images
-                var imageNotice = ""
-                if (selectedImageUri != null) {
-                    val resultUrl = uploadMultipartImage(selectedImageUri, isBanner = false)
-                    val normalized = normalizeMediaUrl(resultUrl)
-                    if (!normalized.isNullOrBlank()) {
-                        finalImages = listOf(normalized)
+                val textPlain = "text/plain".toMediaType()
+                fun part(value: String): RequestBody = value.toRequestBody(textPlain)
+
+                val imageUrlsJson = JSONArray(request.images).toString()
+                val fields = mutableMapOf<String, RequestBody>(
+                    "name" to part(request.name.trim()),
+                    "brand" to part(request.brand.trim()),
+                    "category" to part(request.category.trim()),
+                    "sellingPrice" to part(request.price.toInt().toString()),
+                    "mrp" to part(request.oldPrice.toInt().coerceAtLeast(request.price.toInt()).toString()),
+                    "stock" to part(request.stock.toString()),
+                    "weight" to part(request.weight.trim()),
+                    "description" to part(request.desc.trim()),
+                    "shortDescription" to part(request.desc.trim().take(160)),
+                    "status" to part(if (request.hidden) "archived" else "active"),
+                    "featured" to part(request.featured.toString()),
+                    "deal" to part(request.deal.toString()),
+                    "newArrival" to part(request.newArrival.toString()),
+                    "trending" to part("false"),
+                    "crazyDeal" to part("false"),
+                    "nearExpiry" to part("false"),
+                    "imageUrls" to part(imageUrlsJson),
+                    "galleryUrls" to part("[]"),
+                    "weightOptions" to part("[]"),
+                    "flavors" to part("[]")
+                )
+
+                val imagePart = if (selectedImageUri != null) {
+                    buildImagePart(selectedImageUri, fieldName = "images")
+                } else null
+
+                val resp = withContext(Dispatchers.IO) {
+                    if (existingId.isNullOrBlank()) {
+                        adminApi.createProductMultipart(fields = fields, image = imagePart)
                     } else {
-                        imageNotice = " (Image upload failed — verify JPEG/PNG/WebP under 5MB)"
+                        adminApi.updateProductMultipart(id = existingId, fields = fields, image = imagePart)
                     }
                 }
-                val finalRequest = request.copy(images = finalImages)
-                val resp = withContext(Dispatchers.IO) {
-                    if (existingId.isNullOrBlank()) adminApi.createProduct(finalRequest)
-                    else adminApi.updateProduct(existingId, finalRequest)
-                }
-                val saved = resp.body()
-                if (resp.isSuccessful && saved != null) {
+                if (resp.isSuccessful) {
+                    val savedName = resp.body()?.resolvedName?.ifBlank { request.name } ?: request.name
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
-                            statusBanner = "Saved '${saved.name}' to central MongoDB$imageNotice. Syncing storefront..."
+                            statusBanner = "Saved '$savedName' live to muscletonik.com & Android storefront!"
                         )
                     }
                     refreshAdminData()
                     onSynced()
                 } else {
+                    val errRaw = withContext(Dispatchers.IO) { resp.errorBody()?.string() }
+                    val msg = MuscleTonikJson.parseApiErrorMessage(errRaw, "Product save rejected (HTTP ${resp.code()}).")
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
-                            statusBanner = "Product save rejected by server (HTTP ${resp.code()})."
+                            statusBanner = msg
                         )
                     }
                 }
             } catch (_: Exception) {
                 _uiState.update {
-                    it.copy(isSubmitting = false, statusBanner = "Could not reach central product API.")
+                    it.copy(isSubmitting = false, statusBanner = "Could not reach api.muscletonik.com product API.")
                 }
             }
         }
     }
 
-    private suspend fun uploadMultipartImage(uri: Uri, isBanner: Boolean): String? {
+    private suspend fun buildImagePart(uri: Uri, fieldName: String): MultipartBody.Part? {
         return withContext(Dispatchers.IO) {
             try {
                 val resolver = getApplication<Application>().contentResolver
@@ -293,7 +323,17 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     else -> "jpg"
                 }
                 val body = bytes.toRequestBody(mime.toMediaTypeOrNull())
-                val part = MultipartBody.Part.createFormData("image", "upload_${System.currentTimeMillis()}.$ext", body)
+                MultipartBody.Part.createFormData(fieldName, "upload_${System.currentTimeMillis()}.$ext", body)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    private suspend fun uploadMultipartImage(uri: Uri, isBanner: Boolean): String? {
+        return withContext(Dispatchers.IO) {
+            try {
+                val part = buildImagePart(uri, fieldName = "image") ?: return@withContext null
                 val resp = if (isBanner) adminApi.uploadBannerImage(part) else adminApi.uploadProductImage(part)
                 if (resp.isSuccessful) resp.body()?.resolvedUrl else null
             } catch (_: Exception) {
@@ -447,7 +487,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleBanner(id: String, active: Boolean, onSynced: () -> Unit) {
         viewModelScope.launch {
             try {
-                val resp = withContext(Dispatchers.IO) { adminApi.toggleBanner(id, AdminToggleRequest(active)) }
+                val resp = withContext(Dispatchers.IO) { adminApi.toggleBanner(id) }
                 if (resp.isSuccessful) {
                     _uiState.update { it.copy(statusBanner = "Banner visibility updated.") }
                     refreshAdminData()
@@ -500,7 +540,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleAlert(id: String, active: Boolean) {
         viewModelScope.launch {
             try {
-                val resp = withContext(Dispatchers.IO) { adminApi.toggleAlert(id, AdminToggleRequest(active)) }
+                val resp = withContext(Dispatchers.IO) { adminApi.toggleAlert(id) }
                 if (resp.isSuccessful) {
                     _uiState.update { it.copy(statusBanner = "Alert status updated.") }
                     refreshAdminData()

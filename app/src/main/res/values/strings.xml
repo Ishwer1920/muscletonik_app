@@ -48,4 +48,5 @@
     <string name="cd_favorite">Toggle wishlist</string>
     <string name="cd_add_quantity">Increase quantity</string>
     <string name="cd_remove_quantity">Decrease quantity</string>
+    <string name="asset_statements" translatable="false">[{\"include\": \"https://muscletonik.com/.well-known/assetlinks.json\"}]</string>
 </resources>

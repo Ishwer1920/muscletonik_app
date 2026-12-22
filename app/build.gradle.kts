@@ -20,7 +20,7 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    buildConfigField("String", "API_BASE_URL", "\"https://muscletonik.com/api/\"")
+    buildConfigField("String", "API_BASE_URL", "\"https://api.muscletonik.com/api/\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -112,11 +112,10 @@ dependencies {
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
-  // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
-  // Sign-In via Credential Manager:
+  // Jetpack Credential Manager for syncing saved web & app logins via Google Password Manager
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
   // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)

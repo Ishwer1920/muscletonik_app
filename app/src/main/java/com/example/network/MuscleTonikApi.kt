@@ -14,6 +14,7 @@ import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.runBlocking
 import okhttp3.Authenticator
+import okhttp3.CookieJar
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -28,6 +29,7 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -99,52 +101,116 @@ object MuscleTonikJson {
             emptyList()
         }
     }
+    fun parseApiErrorMessage(rawError: String?, fallback: String): String {
+        if (rawError.isNullOrBlank()) return fallback
+        return try {
+            val obj = JSONObject(rawError)
+            val errors = obj.optJSONArray("errors")
+            if (errors != null && errors.length() > 0) {
+                val msgs = mutableListOf<String>()
+                for (i in 0 until errors.length()) {
+                    val item = errors.optJSONObject(i)
+                    val m = item?.optString("msg").orEmpty().ifBlank { item?.optString("message").orEmpty() }
+                    if (m.isNotBlank()) msgs.add(m)
+                }
+                if (msgs.isNotEmpty()) return msgs.joinToString(" ")
+            }
+            val msg = obj.optString("message").ifBlank { obj.optString("error") }
+            msg.ifBlank { fallback }
+        } catch (_: Exception) {
+            fallback
+        }
+    }
 }
 
 @JsonClass(generateAdapter = true)
 data class LoginRequest(
     @Json(name = "identifier") val identifier: String,
-    @Json(name = "password") val password: String
+    @Json(name = "password") val password: String,
+    @Json(name = "rememberMe") val rememberMe: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
 data class RegisterRequest(
-    @Json(name = "full_name") val fullName: String,
+    @Json(name = "name") val name: String,
     @Json(name = "email") val email: String,
     @Json(name = "phone") val phone: String,
-    @Json(name = "password") val password: String
+    @Json(name = "password") val password: String,
+    @Json(name = "confirmPassword") val confirmPassword: String = password
 )
 
 @JsonClass(generateAdapter = true)
 data class RefreshTokenRequest(
-    @Json(name = "refreshToken") val refreshToken: String
+    @Json(name = "refreshToken") val refreshToken: String = ""
 )
 
 @JsonClass(generateAdapter = true)
-data class ForgotPasswordRequest(
+data class ForgotPasswordLookupRequest(
     @Json(name = "identifier") val identifier: String
+)
+
+@JsonClass(generateAdapter = true)
+data class ForgotPasswordChannelDto(
+    @Json(name = "id") val id: String = "email",
+    @Json(name = "destination") val destination: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class ForgotPasswordLookupResponse(
+    @Json(name = "channels") val channels: List<ForgotPasswordChannelDto> = emptyList(),
+    @Json(name = "message") val message: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class ForgotPasswordOtpRequest(
+    @Json(name = "identifier") val identifier: String,
+    @Json(name = "channel") val channel: String = "sms"
+)
+
+@JsonClass(generateAdapter = true)
+data class ForgotPasswordVerifyRequest(
+    @Json(name = "identifier") val identifier: String,
+    @Json(name = "code") val code: String
+)
+
+@JsonClass(generateAdapter = true)
+data class ForgotPasswordVerifyResponse(
+    @Json(name = "resetToken") val resetToken: String = "",
+    @Json(name = "message") val message: String = ""
 )
 
 @JsonClass(generateAdapter = true)
 data class ResetPasswordRequest(
     @Json(name = "token") val token: String,
-    @Json(name = "new_password") val newPassword: String
+    @Json(name = "password") val password: String
 )
 
 @JsonClass(generateAdapter = true)
 data class SendOtpRequest(
-    @Json(name = "phone") val phone: String
+    @Json(name = "identifier") val identifier: String,
+    @Json(name = "name") val name: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class OtpRequestResponse(
+    @Json(name = "message") val message: String = "",
+    @Json(name = "purpose") val purpose: String = "login",
+    @Json(name = "destination") val destination: String = "",
+    @Json(name = "devCode") val devCode: String? = null,
+    @Json(name = "expiresInMinutes") val expiresInMinutes: Int = 10,
+    @Json(name = "resendAfterSeconds") val resendAfterSeconds: Int = 60
 )
 
 @JsonClass(generateAdapter = true)
 data class VerifyOtpRequest(
-    @Json(name = "phone") val phone: String,
-    @Json(name = "otp") val otp: String
+    @Json(name = "identifier") val identifier: String,
+    @Json(name = "code") val code: String,
+    @Json(name = "name") val name: String = ""
 )
 
 @JsonClass(generateAdapter = true)
 data class UpdateProfileRequest(
-    @Json(name = "full_name") val fullName: String,
+    @Json(name = "name") val name: String,
     @Json(name = "email") val email: String,
     @Json(name = "phone") val phone: String,
     @Json(name = "address_line") val addressLine: String? = null,
@@ -171,11 +237,18 @@ data class RemoteUserDto(
 }
 
 @JsonClass(generateAdapter = true)
+data class AuthMeResponse(
+    @Json(name = "user") val user: RemoteUserDto? = null,
+    @Json(name = "message") val message: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class AuthResponse(
     @Json(name = "accessToken") val accessToken: String = "",
     @Json(name = "refreshToken") val refreshToken: String? = null,
     @Json(name = "access_token") val accessTokenSnake: String? = null,
     @Json(name = "refresh_token") val refreshTokenSnake: String? = null,
+    @Json(name = "message") val message: String = "",
     @Json(name = "user") val user: RemoteUserDto? = null
 ) {
     val resolvedAccessToken: String get() = accessToken.ifBlank { accessTokenSnake.orEmpty() }
@@ -533,10 +606,30 @@ data class CatalogProductsEnvelope(
     @Json(name = "meta") val meta: CatalogMetaDto? = null
 )
 
+data class RemoteCatalogAlertDto(
+    @FlexibleId @Json(name = "id") val id: String = "",
+    @Json(name = "title") val title: String = "",
+    @Json(name = "description") val description: String = "",
+    @Json(name = "body") val body: String = "",
+    @Json(name = "type") val type: String = "UPDATE",
+    @Json(name = "createdAt") val createdAt: String = "",
+    @Json(name = "active") val active: Boolean = true
+) {
+    val resolvedBody: String get() = description.ifBlank { body }
+}
+
+data class FullCatalogResponse(
+    @Json(name = "brands") val brands: List<RemoteLookupItemDto> = emptyList(),
+    @Json(name = "categories") val categories: List<RemoteLookupItemDto> = emptyList(),
+    @Json(name = "products") val products: List<RemoteProductDto> = emptyList(),
+    @Json(name = "banners") val banners: List<RemoteBannerDto> = emptyList(),
+    @Json(name = "alerts") val alerts: List<RemoteCatalogAlertDto> = emptyList()
+)
+
 interface MuscleTonikApiService {
 
-    @GET("https://muscletonik.com/healthz")
-    suspend fun healthCheck(): Response<HealthResponse>
+    @GET("catalog")
+    suspend fun getFullCatalog(): Response<FullCatalogResponse>
 
     @GET("catalog/products")
     suspend fun getProducts(
@@ -567,25 +660,31 @@ interface MuscleTonikApiService {
     suspend fun register(@Body request: RegisterRequest): Response<AuthResponse>
 
     @POST("auth/refresh")
-    suspend fun refreshToken(@Body request: RefreshTokenRequest): Response<AuthResponse>
+    suspend fun refreshToken(@Body request: RefreshTokenRequest = RefreshTokenRequest()): Response<AuthResponse>
 
     @POST("auth/otp/request")
-    suspend fun requestOtp(@Body request: SendOtpRequest): Response<BasicMessageResponse>
+    suspend fun requestOtp(@Body request: SendOtpRequest): Response<OtpRequestResponse>
 
     @POST("auth/otp/verify")
     suspend fun verifyOtp(@Body request: VerifyOtpRequest): Response<AuthResponse>
 
-    @POST("auth/forgot-password")
-    suspend fun forgotPassword(@Body request: ForgotPasswordRequest): Response<BasicMessageResponse>
+    @POST("auth/forgot-password/lookup")
+    suspend fun forgotPasswordLookup(@Body request: ForgotPasswordLookupRequest): Response<ForgotPasswordLookupResponse>
+
+    @POST("auth/forgot-password/otp")
+    suspend fun forgotPasswordSendOtp(@Body request: ForgotPasswordOtpRequest): Response<OtpRequestResponse>
+
+    @POST("auth/forgot-password/verify")
+    suspend fun forgotPasswordVerifyOtp(@Body request: ForgotPasswordVerifyRequest): Response<ForgotPasswordVerifyResponse>
 
     @POST("auth/reset-password")
     suspend fun resetPassword(@Body request: ResetPasswordRequest): Response<BasicMessageResponse>
 
     @GET("auth/me")
-    suspend fun getProfile(): Response<RemoteUserDto>
+    suspend fun getProfile(): Response<AuthMeResponse>
 
-    @POST("auth/profile")
-    suspend fun updateProfile(@Body request: UpdateProfileRequest): Response<RemoteUserDto>
+    @PATCH("auth/profile")
+    suspend fun updateProfile(@Body request: UpdateProfileRequest): Response<AuthMeResponse>
 
     @POST("auth/logout")
     suspend fun logout(): Response<BasicMessageResponse>
@@ -638,6 +737,7 @@ object MuscleTonikNetwork {
 
     fun buildRetrofit(
         baseUrlOverride: String? = null,
+        cookieJar: CookieJar = CookieJar.NO_COOKIES,
         tokenProvider: suspend () -> String,
         refreshTokenProvider: (suspend () -> String)? = null,
         onTokensRefreshed: (suspend (String, String?) -> Unit)? = null,
@@ -654,6 +754,7 @@ object MuscleTonikNetwork {
             val requestBuilder = original.newBuilder()
                 .header("Accept", "application/json")
                 .header("X-Client-Platform", "android")
+                .header("Cache-Control", "no-store")
             if (token.isNotBlank()) {
                 requestBuilder.header("Authorization", "Bearer $token")
             }
@@ -686,17 +787,23 @@ object MuscleTonikNetwork {
                 }
 
                 val refreshToken = runBlocking { refreshTokenProvider?.invoke().orEmpty() }
-                if (refreshToken.isBlank()) {
+                val hasCookies = (cookieJar as? PersistentCookieJar)?.hasActiveCookies() == true
+                if (refreshToken.isBlank() && !hasCookies) {
                     onUnauthorized()
                     return@Authenticator null
                 }
 
                 val refreshClient = OkHttpClient.Builder()
+                    .cookieJar(cookieJar)
                     .connectTimeout(10, TimeUnit.SECONDS)
                     .readTimeout(12, TimeUnit.SECONDS)
                     .build()
-                val refreshJson = moshi.adapter(RefreshTokenRequest::class.java)
-                    .toJson(RefreshTokenRequest(refreshToken = refreshToken))
+                val refreshJson = if (refreshToken.isNotBlank()) {
+                    moshi.adapter(RefreshTokenRequest::class.java)
+                        .toJson(RefreshTokenRequest(refreshToken = refreshToken))
+                } else {
+                    "{}"
+                }
                 val refreshReq = Request.Builder()
                     .url("${baseUrl}auth/refresh")
                     .post(refreshJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -704,11 +811,15 @@ object MuscleTonikNetwork {
                     .header("X-Client-Platform", "android")
                     .build()
 
+                var cookieRefreshed = false
                 val refreshed = try {
                     refreshClient.newCall(refreshReq).execute().use { refreshResp ->
                         val bodyStr = refreshResp.body?.string().orEmpty()
-                        if (refreshResp.isSuccessful && bodyStr.isNotBlank()) {
-                            moshi.adapter(AuthResponse::class.java).fromJson(bodyStr)
+                        if (refreshResp.isSuccessful) {
+                            cookieRefreshed = true
+                            if (bodyStr.isNotBlank()) {
+                                runCatching { moshi.adapter(AuthResponse::class.java).fromJson(bodyStr) }.getOrNull()
+                            } else null
                         } else null
                     }
                 } catch (_: Exception) {
@@ -724,6 +835,9 @@ object MuscleTonikNetwork {
                         .header("Authorization", "Bearer $newAccess")
                         .build()
                 }
+                if (cookieRefreshed) {
+                    return@Authenticator response.request.newBuilder().build()
+                }
 
                 onUnauthorized()
                 null
@@ -731,11 +845,12 @@ object MuscleTonikNetwork {
         }
 
         val okHttpClient = OkHttpClient.Builder()
+            .cookieJar(cookieJar)
             .addInterceptor(authInterceptor)
             .authenticator(tokenAuthenticator)
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(18, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
             .build()
 
         return Retrofit.Builder()
@@ -747,6 +862,7 @@ object MuscleTonikNetwork {
 
     fun createApiService(
         baseUrlOverride: String? = null,
+        cookieJar: CookieJar = CookieJar.NO_COOKIES,
         tokenProvider: suspend () -> String,
         refreshTokenProvider: (suspend () -> String)? = null,
         onTokensRefreshed: (suspend (String, String?) -> Unit)? = null,
@@ -754,6 +870,7 @@ object MuscleTonikNetwork {
     ): MuscleTonikApiService {
         return buildRetrofit(
             baseUrlOverride = baseUrlOverride,
+            cookieJar = cookieJar,
             tokenProvider = tokenProvider,
             refreshTokenProvider = refreshTokenProvider,
             onTokensRefreshed = onTokensRefreshed,
@@ -763,6 +880,7 @@ object MuscleTonikNetwork {
 
     fun createAdminService(
         baseUrlOverride: String? = null,
+        cookieJar: CookieJar = CookieJar.NO_COOKIES,
         tokenProvider: suspend () -> String,
         refreshTokenProvider: (suspend () -> String)? = null,
         onTokensRefreshed: (suspend (String, String?) -> Unit)? = null,
@@ -770,6 +888,7 @@ object MuscleTonikNetwork {
     ): MuscleTonikAdminApiService {
         return buildRetrofit(
             baseUrlOverride = baseUrlOverride,
+            cookieJar = cookieJar,
             tokenProvider = tokenProvider,
             refreshTokenProvider = refreshTokenProvider,
             onTokensRefreshed = onTokensRefreshed,
